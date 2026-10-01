@@ -37,6 +37,35 @@ describe('expression interpretation', () => {
     expect(render(substituted)).toBe('connect(overlay(3,4),empty)')
   })
 
+  it('owns constructor fields while retaining reusable child expressions', () => {
+    const child = new Expr.Vertex(1)
+    const overlay = new Expr.Overlay(new Expr.Empty<number>(), child)
+    const expression = new Expr.Connect(overlay, child)
+    for (const attempt of [
+      () => {
+        ;(child as { value: number }).value = 9
+      },
+      () => {
+        ;(expression as { to: Expr.Expr<number> }).to = Expr.vertex(9)
+      },
+      () => {
+        ;(expression.from as { left: Expr.Expr<number> }).left = Expr.vertex(9)
+      },
+      () => {
+        ;(overlay.left as { _tag: string })._tag = 'Vertex'
+      },
+    ]) {
+      try {
+        attempt()
+      } catch {
+        /* Frozen nodes reject mutation. */
+      }
+    }
+    expect(render(expression)).toBe('connect(overlay(empty,1),1)')
+    expect(render(child)).toBe('1')
+    expect(render(Expr.overlay(expression, child))).toBe('overlay(connect(overlay(empty,1),1),1)')
+  })
+
   it('folds a long finite construction without relying on the JS call stack', () => {
     let expression = Expr.empty<number>()
     for (let value = 0; value < 20_000; value++) {
@@ -52,3 +81,18 @@ describe('expression interpretation', () => {
     ).toBe(20_000)
   })
 })
+
+function checkNominalExpressions() {
+  // @ts-expect-error Empty nodes must come from the constructor.
+  const empty: Expr.Expr<number> = { _tag: 'Empty' }
+  // @ts-expect-error Vertex nodes must come from the constructor.
+  const vertex: Expr.Expr<number> = { _tag: 'Vertex', value: 1 }
+  // @ts-expect-error Overlay nodes must come from the constructor.
+  const overlay: Expr.Expr<number> = { _tag: 'Overlay', left: Expr.empty(), right: Expr.empty() }
+  // @ts-expect-error Connect nodes must come from the constructor.
+  const connect: Expr.Expr<number> = { _tag: 'Connect', from: Expr.empty(), to: Expr.empty() }
+  // @ts-expect-error Object spread loses the nominal constructor marker.
+  const copied: Expr.Expr<number> = { ...new Expr.Vertex(1) }
+  return [empty, vertex, overlay, connect, copied]
+}
+void checkNominalExpressions

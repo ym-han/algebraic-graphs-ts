@@ -163,11 +163,8 @@ describe('directed topology', () => {
   })
 
   it('both interpreters preserve operand edges during overlay and connect', () => {
-    const algebra = Graph.algebra(Order.Number)
     const left = Expr.edge(1, 2)
     const right = Expr.edge(3, 2)
-    const a = evaluate(left)
-    const b = evaluate(right)
     const expectedOverlay = {
       vertices: [1, 2, 3],
       edges: [
@@ -185,54 +182,91 @@ describe('directed topology', () => {
         [3, 2],
       ],
     }
-    expect(topology(algebra.overlay(a, b))).toEqual(expectedOverlay)
+    expect(
+      topology(
+        Graph.build(Order.Number, (algebra) =>
+          algebra.overlay(Expr.fold(left, algebra), Expr.fold(right, algebra)),
+        ),
+      ),
+    ).toEqual(expectedOverlay)
     expect(topology(evaluate(Expr.overlay(left, right)))).toEqual(expectedOverlay)
-    expect(topology(algebra.connect(a, b))).toEqual(expectedConnect)
+    expect(
+      topology(
+        Graph.build(Order.Number, (algebra) =>
+          algebra.connect(Expr.fold(left, algebra), Expr.fold(right, algebra)),
+        ),
+      ),
+    ).toEqual(expectedConnect)
     expect(topology(evaluate(Expr.connect(left, right)))).toEqual(expectedConnect)
   })
 
-  it('direct algebra rejects incompatible policies and permits explicit reinterpretation', () => {
-    const algebra = Graph.algebra(Order.Number)
-    const otherOrder: Order.Order<number> = (a, b) => Order.Number(a, b)
-    const other = Graph.evaluate(Expr.vertex(2), otherOrder)
-    expect(() => algebra.overlay(algebra.vertex(1), other)).toThrow(TypeError)
-    expect(() => algebra.connect(other, algebra.vertex(1))).toThrow(TypeError)
-    const reinterpreted = Graph.evaluate(Graph.toExpression(other), Order.Number)
-    expect(topology(algebra.connect(algebra.vertex(1), reinterpreted))).toEqual({
-      vertices: [1, 2],
-      edges: [[1, 2]],
+  it('explicitly reinterprets existing topology through syntax inside the chosen scope', () => {
+    const otherOrder: Order.Order<number> = (left, right) => Order.Number(right, left)
+    const other = Graph.evaluate(Expr.edge(2, 3), otherOrder)
+    const graph = Graph.build(Order.Number, (algebra) =>
+      algebra.connect(algebra.vertex(1), Expr.fold(Graph.toExpression(other), algebra)),
+    )
+    expect(topology(graph)).toEqual({
+      vertices: [1, 2, 3],
+      edges: [
+        [1, 2],
+        [1, 3],
+        [2, 3],
+      ],
     })
+    expect(Graph.vertexList(other)).toEqual([3, 2])
+  })
+
+  it('can reinterpret distinct source vertices as one selected identity', () => {
+    const source = evaluate(Expr.edge(1, 3))
+    const byParity = Order.mapInput(Order.Number, (value: number) => value % 2)
+    const reinterpreted = Graph.build(byParity, (algebra) =>
+      Expr.fold(Graph.toExpression(source), algebra),
+    )
+    expect(topology(reinterpreted)).toEqual({ vertices: [1], edges: [[1, 1]] })
+    expect(topology(source)).toEqual({ vertices: [1, 3], edges: [[1, 3]] })
   })
 })
 
 describe('shared constructors and algebra laws', () => {
   it('builders agree across interpreters for empty, singleton and one-shot iterables', () => {
-    const direct = Graph.algebra(Order.Number)
-    expect(topology(Algebra.path(direct, []))).toEqual({ vertices: [], edges: [] })
-    expect(topology(Algebra.path(direct, [7]))).toEqual({ vertices: [7], edges: [] })
+    expect(topology(Graph.build(Order.Number, (direct) => Algebra.path(direct, [])))).toEqual({
+      vertices: [],
+      edges: [],
+    })
+    expect(topology(Graph.build(Order.Number, (direct) => Algebra.path(direct, [7])))).toEqual({
+      vertices: [7],
+      edges: [],
+    })
     function* values() {
       yield 3
       yield 1
       yield 2
     }
-    expect(topology(Algebra.path(direct, values()))).toEqual(
+    expect(topology(Graph.build(Order.Number, (direct) => Algebra.path(direct, values())))).toEqual(
       topology(evaluate(Expr.path(values()))),
     )
-    expect(topology(Algebra.path(direct, values()))).toEqual({
-      vertices: [1, 2, 3],
-      edges: [
-        [1, 2],
-        [3, 1],
-      ],
-    })
-    expect(topology(Algebra.vertices(direct, values()))).toEqual({ vertices: [1, 2, 3], edges: [] })
+    expect(topology(Graph.build(Order.Number, (direct) => Algebra.path(direct, values())))).toEqual(
+      {
+        vertices: [1, 2, 3],
+        edges: [
+          [1, 2],
+          [3, 1],
+        ],
+      },
+    )
+    expect(
+      topology(Graph.build(Order.Number, (direct) => Algebra.vertices(direct, values()))),
+    ).toEqual({ vertices: [1, 2, 3], edges: [] })
     expect(
       topology(
-        Algebra.edges(direct, [
-          [1, 2],
-          [1, 2],
-          [2, 3],
-        ]),
+        Graph.build(Order.Number, (direct) =>
+          Algebra.edges(direct, [
+            [1, 2],
+            [1, 2],
+            [2, 3],
+          ]),
+        ),
       ),
     ).toEqual(topology(evaluate(Expr.path([1, 2, 3]))))
     const undefinedOrder: Order.Order<undefined> = () => 0
@@ -278,3 +312,25 @@ describe('shared constructors and algebra laws', () => {
     }
   })
 })
+
+// Each build callback must work for its own abstract fragment type.
+function checkBuildScope(foreign: Graph.DirectedGraph<number>) {
+  Graph.build(Order.Number, (algebra) => {
+    // @ts-expect-error Evaluated graphs cannot be mixed with scoped fragments.
+    return algebra.overlay(algebra.vertex(1), foreign)
+  })
+  Graph.build(Order.Number, (algebra) => {
+    // @ts-expect-error Expression nodes must be interpreted before composition.
+    return algebra.connect(Expr.vertex(1), algebra.vertex(2))
+  })
+  // @ts-expect-error The callback must return a fragment from its interpretation.
+  Graph.build(Order.Number, () => foreign)
+  Graph.build(Order.Number, (outer) => {
+    Graph.build(Order.Number, (inner) => {
+      // @ts-expect-error Independent build scopes cannot exchange fragments.
+      return inner.overlay(inner.vertex(1), outer.vertex(2))
+    })
+    return outer.empty()
+  })
+}
+void checkBuildScope

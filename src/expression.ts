@@ -1,7 +1,10 @@
+import { match } from 'ts-pattern'
 import * as Algebra from './algebra.js'
+import { assertNever } from './internal/assert-never.js'
 
 /** Immutable graph syntax; vertex payloads remain caller-owned values. */
 export class Empty<A = never> {
+  declare private readonly expressionNode: void
   readonly _tag = 'Empty'
   // Type-only covariance: empty expressions contain no actual vertex payload.
   declare readonly _A?: A
@@ -12,6 +15,7 @@ export class Empty<A = never> {
 }
 
 export class Vertex<A> {
+  declare private readonly expressionNode: void
   readonly _tag = 'Vertex'
 
   constructor(readonly value: A) {
@@ -20,6 +24,7 @@ export class Vertex<A> {
 }
 
 export class Overlay<A> {
+  declare private readonly expressionNode: void
   readonly _tag = 'Overlay'
 
   constructor(
@@ -31,6 +36,7 @@ export class Overlay<A> {
 }
 
 export class Connect<A> {
+  declare private readonly expressionNode: void
   readonly _tag = 'Connect'
 
   constructor(
@@ -76,7 +82,7 @@ export function fold<A, G>(expression: Expr<A>, interpreter: Algebra.Algebra<A, 
 
   const stack: Frame[] = []
   let current = expression
-  while (true) {
+  outer: while (true) {
     let value: G
     switch (current._tag) {
       case 'Empty':
@@ -93,32 +99,42 @@ export function fold<A, G>(expression: Expr<A>, interpreter: Algebra.Algebra<A, 
         stack.push({ _tag: 'Left', node: current })
         current = current.from
         continue
+      default:
+        return assertNever(current)
     }
 
     while (true) {
       const frame = stack.pop()
       if (frame === undefined) return value
-      if (frame._tag === 'Left') {
-        stack.push({ _tag: 'Right', node: frame.node, left: value })
-        current = frame.node._tag === 'Overlay' ? frame.node.right : frame.node.to
-        break
+      switch (frame._tag) {
+        case 'Left':
+          stack.push({ _tag: 'Right', node: frame.node, left: value })
+          current = match(frame.node)
+            .with({ _tag: 'Overlay' }, (node) => node.right)
+            .with({ _tag: 'Connect' }, (node) => node.to)
+            .exhaustive()
+          continue outer
+        case 'Right':
+          value = match(frame.node)
+            .with({ _tag: 'Overlay' }, () => interpreter.overlay(frame.left, value))
+            .with({ _tag: 'Connect' }, () => interpreter.connect(frame.left, value))
+            .exhaustive()
+          continue
+        default:
+          return assertNever(frame)
       }
-      value =
-        frame.node._tag === 'Overlay'
-          ? interpreter.overlay(frame.left, value)
-          : interpreter.connect(frame.left, value)
     }
   }
 }
 
 /** Map each vertex occurrence; this may identify previously distinct vertices. */
-export function map<A, B>(expression: Expr<A>, f: (value: A) => B): Expr<B> {
-  return fold(expression, { ...algebra<B>(), vertex: (value: A) => vertex(f(value)) })
+export function map<A, B>(expression: Expr<A>, mapVertex: (value: A) => B): Expr<B> {
+  return fold(expression, { ...algebra<B>(), vertex: (value: A) => vertex(mapVertex(value)) })
 }
 
 /** Substitute an expression for each vertex occurrence. */
-export function flatMap<A, B>(expression: Expr<A>, f: (value: A) => Expr<B>): Expr<B> {
-  return fold(expression, { ...algebra<B>(), vertex: f })
+export function flatMap<A, B>(expression: Expr<A>, mapVertex: (value: A) => Expr<B>): Expr<B> {
+  return fold(expression, { ...algebra<B>(), vertex: mapVertex })
 }
 
 export function edge<A>(source: A, target: A): Expr<A> {

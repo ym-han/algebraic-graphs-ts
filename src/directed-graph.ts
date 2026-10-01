@@ -1,7 +1,9 @@
 /** Immutable directed topology. Comparator equality is vertex identity. */
 import type { Order } from 'effect'
+import { match } from 'ts-pattern'
 import type { Algebra } from './algebra.js'
 import * as Expression from './expression.js'
+import { assertNever } from './internal/assert-never.js'
 import { indexOf } from './internal/ordered.js'
 
 declare const DirectedGraphTypeId: unique symbol
@@ -36,7 +38,9 @@ class GraphValue<A> implements DirectedGraph<A> {
 function normalize<A>(values: A[], compare: Order.Order<A>): A[] {
   // Stable sorting retains the first encountered representative of each identity.
   // Wrap values so native sort does not special-case undefined vertices.
-  const sorted = values.map((value) => ({ value })).sort((a, b) => compare(a.value, b.value))
+  const sorted = values
+    .map((value) => ({ value }))
+    .sort((left, right) => compare(left.value, right.value))
   const unique: A[] = []
   for (const { value } of sorted) {
     if (unique.length === 0 || compare(unique[unique.length - 1]!, value) !== 0) {
@@ -55,7 +59,9 @@ function finish<A>(
   const predecessors: A[][] = vertices.map(() => [])
   const edges: (readonly [A, A])[] = []
   for (let source = 0; source < vertices.length; source++) {
-    for (const target of [...outgoing[source]!].sort((a, b) => a - b)) {
+    for (const target of [...outgoing[source]!].sort(
+      (leftIndex, rightIndex) => leftIndex - rightIndex,
+    )) {
       successors[source]!.push(vertices[target]!)
       predecessors[target]!.push(vertices[source]!)
       edges.push(Object.freeze([vertices[source]!, vertices[target]!] as const))
@@ -116,6 +122,8 @@ export function evaluate<A>(
       case 'Connect':
         pending.push(node.to, node.from)
         break
+      default:
+        return assertNever(node)
     }
   }
   const vertices = normalize(values, compare)
@@ -136,26 +144,35 @@ export function evaluate<A>(
       case 'Overlay':
       case 'Connect': {
         if (!visited) {
+          const { right, left } = match(node)
+            .with({ _tag: 'Overlay' }, (overlay) => ({ right: overlay.right, left: overlay.left }))
+            .with({ _tag: 'Connect' }, (connect) => ({ right: connect.to, left: connect.from }))
+            .exhaustive()
           frames.push(
             { node, visited: true },
-            { node: node._tag === 'Overlay' ? node.right : node.to, visited: false },
-            { node: node._tag === 'Overlay' ? node.left : node.from, visited: false },
+            { node: right, visited: false },
+            { node: left, visited: false },
           )
           break
         }
         const right = sets.pop()!
         const left = sets.pop()!
-        if (node._tag === 'Connect') {
-          for (const source of left) {
-            for (const target of right) outgoing[source]!.add(target)
-          }
-        }
+        match(node)
+          .with({ _tag: 'Overlay' }, () => undefined)
+          .with({ _tag: 'Connect' }, () => {
+            for (const source of left) {
+              for (const target of right) outgoing[source]!.add(target)
+            }
+          })
+          .exhaustive()
         const larger = left.size >= right.size ? left : right
         const smaller = larger === left ? right : left
         for (const vertex of smaller) larger.add(vertex)
         sets.push(larger)
         break
       }
+      default:
+        return assertNever(node)
     }
   }
   return finish(vertices, outgoing, compare)
@@ -236,14 +253,14 @@ export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   )
 }
 
-/** Calls f once per semantic vertex; target identity may merge vertices and create cycles. */
+/** Calls the callback once per semantic vertex; target identity may merge vertices and create cycles. */
 export function mapVertices<A, B>(
   graph: DirectedGraph<A>,
-  f: (value: A) => B,
+  mapVertex: (value: A) => B,
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
   const state = GraphValue.state(graph)
-  const mapped = state.vertices.map((value) => f(value))
+  const mapped = state.vertices.map((value) => mapVertex(value))
   return fromVerticesAndEdges(
     mapped,
     state.edges.map(
@@ -272,19 +289,20 @@ export function toExpression<A>(graph: DirectedGraph<A>): Expression.Expr<A> {
 }
 
 /**
- * Direct topology interpreter. Operands must capture this exact comparator function;
- * equivalent behavior of different comparator functions cannot be established automatically.
- * Use evaluate(toExpression(graph), chosenOrder) to explicitly reinterpret another policy.
+ * Construct topology under one comparison policy. The callback's abstract graph type
+ * admits only fragments made by this algebra, so composition needs no policy checks.
+ * Use fold(toExpression(graph), algebra) inside the callback to explicitly reinterpret
+ * an existing snapshot under the selected order.
  */
-export function algebra<A>(compare: Order.Order<A>): Algebra<A, DirectedGraph<A>> {
+export function build<A>(
+  compare: Order.Order<A>,
+  construct: <G>(algebra: Algebra<A, G>) => G,
+): DirectedGraph<A> {
   function combine(
     left: DirectedGraph<A>,
     right: DirectedGraph<A>,
     connect: boolean,
   ): DirectedGraph<A> {
-    if (order(left) !== compare || order(right) !== compare) {
-      throw new TypeError('Graph operands must use the algebra comparator function')
-    }
     function* edges(): Generator<readonly [A, A]> {
       yield* edgeList(left)
       yield* edgeList(right)
@@ -296,12 +314,14 @@ export function algebra<A>(compare: Order.Order<A>): Algebra<A, DirectedGraph<A>
     }
     return fromVerticesAndEdges([...vertexList(left), ...vertexList(right)], edges(), compare)
   }
-  return Object.freeze({
-    empty: () => fromVerticesAndEdges([], [], compare),
-    vertex: (value: A) => fromVerticesAndEdges([value], [], compare),
-    overlay: (left: DirectedGraph<A>, right: DirectedGraph<A>) => combine(left, right, false),
-    connect: (left: DirectedGraph<A>, right: DirectedGraph<A>) => combine(left, right, true),
-  })
+  return construct<DirectedGraph<A>>(
+    Object.freeze({
+      empty: () => fromVerticesAndEdges([], [], compare),
+      vertex: (value: A) => fromVerticesAndEdges([value], [], compare),
+      overlay: (left: DirectedGraph<A>, right: DirectedGraph<A>) => combine(left, right, false),
+      connect: (left: DirectedGraph<A>, right: DirectedGraph<A>) => combine(left, right, true),
+    }),
+  )
 }
 
 /** Compares exact topology after interpreting both operands under the explicit order. */

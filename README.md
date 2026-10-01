@@ -44,7 +44,7 @@ Pass an Effect `Order.Order<A>` when evaluating an expression or constructing to
 
 For expressions, encounter order is left-to-right occurrence order. For `fromVerticesAndEdges`, explicit vertices precede edge endpoints. Transformations visit the source vertex list in comparator order. `DirectedGraph.equals(left, right, order)` compares exact topology after interpreting both operands under the explicitly chosen order.
 
-Graph storage, output arrays, edge tuples, expression nodes and cycle diagnostics are immutable. Vertex payloads remain caller-owned: comparison behavior and identity-relevant fields must stay stable. Use IDs as vertices when associated application data is mutable. Expressions must be finite, trusted syntax; decoding untrusted objects is outside this API.
+Graph storage, output arrays, edge tuples, expression nodes and cycle diagnostics are immutable. Expression classes carry private type markers, so ordinary object literals cannot masquerade as library-created nodes in TypeScript. Vertex payloads remain caller-owned: comparison behavior and identity-relevant fields must stay stable. Use IDs as vertices when associated application data is mutable. Expressions must be finite, trusted syntax; decoding untrusted objects is outside this API.
 
 ## DAG guarantees
 
@@ -67,20 +67,21 @@ Builders can target topology without creating an expression:
 import { Order } from 'effect'
 import { Algebra, Dag, DirectedGraph } from 'algebraic-graphs-ts'
 
-const graph = Algebra.path(DirectedGraph.algebra(Order.String), ['a', 'b', 'c'])
+const graph = DirectedGraph.build(Order.String, (algebra) => Algebra.path(algebra, ['a', 'b', 'c']))
 const checked = Dag.fromDirected(graph)
 ```
 
-A directed algebra's operands must capture the exact same comparator function as the algebra; mixing policies throws `TypeError`. To choose a new policy explicitly, reconstruct with `DirectedGraph.toExpression` and evaluate with that order. Reconstruction preserves topology under the original identity, not construction history.
+The callback is generic over its fragment type: it can combine values created by its supplied algebra, while TypeScript rejects completed graphs or fragments from another construction. The interpreter remains private, and ordinary composition needs no comparator-compatibility checks.
 
-For large expression builds, prefer `DirectedGraph.evaluate` or `Dag.compile`: evaluation accumulates edges in one builder and avoids intermediate immutable adjacency graphs. Repeated operations through the direct algebra materialize each intermediate graph.
+To include an existing graph explicitly, use `Expr.fold(DirectedGraph.toExpression(graph), algebra)` inside the callback. This reinterprets the snapshot under the chosen order and may merge vertices; it does not recover previously merged values or construction history. DAG validation must follow construction if acyclicity is required.
+
+For large expression builds, prefer `DirectedGraph.evaluate` or `Dag.compile`: evaluation accumulates edges in one builder and avoids intermediate immutable adjacency graphs. Repeated operations inside `build` materialize each intermediate graph.
 
 ## Scope
 
 Undirected graphs, unique-terminal refinement (`TwoTerminalDag`), path enumeration, serialization, ladder annotations are later work. The package preserves exact edges; it does not identify graphs merely because their reachability is the same.
 
-Design background and Haskell alga paper analysis live in the local task-notes repository:
-
+The [core specification](cc-notes/specs/dag-core.md) records graph semantics, identity, ownership and validation guarantees.
 
 ## Development
 

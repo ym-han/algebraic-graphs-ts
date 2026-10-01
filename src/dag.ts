@@ -128,10 +128,10 @@ export function reverse<A>(dag: Dag<A>): Dag<A> {
 /** Identification can introduce cycles, including cycles longer than a self-loop. */
 export function mapVertices<A, B>(
   dag: Dag<A>,
-  f: (value: A) => B,
+  mapVertex: (value: A) => B,
   targetOrder: Order.Order<B>,
 ): Result.Result<Dag<B>, CycleDetected<B>> {
-  return fromDirected(Directed.mapVertices(toDirected(dag), f, targetOrder))
+  return fromDirected(Directed.mapVertices(toDirected(dag), mapVertex, targetOrder))
 }
 
 /**
@@ -140,13 +140,13 @@ export function mapVertices<A, B>(
  */
 export function mapVerticesEffect<A, B, E, R>(
   dag: Dag<A>,
-  f: (value: A) => Effect.Effect<B, E, R>,
+  mapVertex: (value: A) => Effect.Effect<B, E, R>,
   targetOrder: Order.Order<B>,
 ): Effect.Effect<Dag<B>, E | CycleDetected<B>, R> {
   const vertices = Directed.vertexList(toDirected(dag))
   const compare = Directed.order(toDirected(dag))
   return Effect.flatMap(
-    Effect.forEach(vertices, (value) => f(value)),
+    Effect.forEach(vertices, (value) => mapVertex(value)),
     (mapped) =>
       Effect.fromResult(
         mapVertices<A, B>(dag, (value) => mapped[indexOf(vertices, value, compare)]!, targetOrder),

@@ -188,7 +188,10 @@ describe('generated algebraic graph semantics', () => {
       fc.property(expression, (node) => {
         const expected = meaning(node)
         expectQueries(evaluate(node), expected)
-        expectQueries(Expr.fold(node, Graph.algebra(Order.Number)), expected)
+        expectQueries(
+          Graph.build(Order.Number, (algebra) => Expr.fold(node, algebra)),
+          expected,
+        )
         expectDagResult(Dag.compile(node, Order.Number), expected)
       }),
       runs,
@@ -259,12 +262,17 @@ describe('generated algebraic graph semantics', () => {
         const pairs = values
           .slice(1)
           .map((target, index): [number, number] => [values[index]!, target])
-        const direct = Graph.algebra(Order.Number)
-        expect(topology(Algebra.vertices(direct, once(values)))).toEqual(relation(values, []))
+        expect(
+          topology(Graph.build(Order.Number, (direct) => Algebra.vertices(direct, once(values)))),
+        ).toEqual(relation(values, []))
         expect(topology(evaluate(Expr.vertices(once(values))))).toEqual(relation(values, []))
-        expect(topology(Algebra.edges(direct, once(pairs)))).toEqual(relation([], pairs))
+        expect(
+          topology(Graph.build(Order.Number, (direct) => Algebra.edges(direct, once(pairs)))),
+        ).toEqual(relation([], pairs))
         expect(topology(evaluate(Expr.edges(once(pairs))))).toEqual(relation([], pairs))
-        expect(topology(Algebra.path(direct, once(values)))).toEqual(relation(values, pairs))
+        expect(
+          topology(Graph.build(Order.Number, (direct) => Algebra.path(direct, once(values)))),
+        ).toEqual(relation(values, pairs))
         expect(topology(evaluate(Expr.path(once(values))))).toEqual(relation(values, pairs))
       }),
       runs,
