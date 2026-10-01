@@ -95,3 +95,23 @@ pnpm build
 `pnpm check` runs strict TypeScript checking, oxlint, Vitest and oxfmt's formatting check. `pnpm format` applies formatting. The build emits ESM JavaScript and declarations into `dist/`, excluding tests.
 
 Effect is a required peer dependency with a pinned development version. Version control uses Jujutsu with a colocated Git repository.
+
+### Tests
+
+The suite combines focused regression tests, exhaustive validation of all 512 directed relations on three vertices, compile-time opacity checks, and fast-check properties. Each property runs 200 generated cases with shrinking. Generated expressions are checked against an independent finite vertex/edge relation; generated cycle checks use a reachability oracle independent of the implementation's DFS.
+
+Relevant laws and scenarios are adapted from Haskell alga and earlier graph tests. See the [test rationale and source mapping](cc-notes/test/justifications.md) for coverage and intentional differences from those libraries.
+
+Run just the properties:
+
+```sh
+pnpm exec vitest run src/graph-properties.test.ts
+```
+
+Failures report a seed and shrink path. Replay the failing property using those values and its test name:
+
+```sh
+FC_SEED=123 FC_PATH='0:1' pnpm exec vitest run src/graph-properties.test.ts -t 'test name'
+```
+
+The seed and path above are placeholders; normal runs use fresh seeds.
