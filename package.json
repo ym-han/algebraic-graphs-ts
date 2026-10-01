@@ -12,21 +12,39 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./algebra": {
+      "types": "./dist/algebra.d.ts",
+      "import": "./dist/algebra.js"
+    },
+    "./expression": {
+      "types": "./dist/expression.d.ts",
+      "import": "./dist/expression.js"
+    },
+    "./directed-graph": {
+      "types": "./dist/directed-graph.d.ts",
+      "import": "./dist/directed-graph.js"
+    },
+    "./dag": {
+      "types": "./dist/dag.d.ts",
+      "import": "./dist/dag.js"
     }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check"
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm format:check",
+    "test": "vitest run"
   },
   "devDependencies": {
     "effect": "4.0.0",
     "oxfmt": "0.71.0",
     "oxlint": "1.86.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "5.0.3"
   },
   "peerDependencies": {
     "effect": "^4.0.0"

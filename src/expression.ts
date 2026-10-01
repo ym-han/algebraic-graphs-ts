@@ -1,0 +1,138 @@
+import * as Algebra from './algebra.js'
+
+/** Immutable graph syntax; vertex payloads remain caller-owned values. */
+export class Empty<A = never> {
+  readonly _tag = 'Empty'
+  // Type-only covariance: empty expressions contain no actual vertex payload.
+  declare readonly _A?: A
+
+  constructor() {
+    Object.freeze(this)
+  }
+}
+
+export class Vertex<A> {
+  readonly _tag = 'Vertex'
+
+  constructor(readonly value: A) {
+    Object.freeze(this)
+  }
+}
+
+export class Overlay<A> {
+  readonly _tag = 'Overlay'
+
+  constructor(
+    readonly left: Expr<A>,
+    readonly right: Expr<A>,
+  ) {
+    Object.freeze(this)
+  }
+}
+
+export class Connect<A> {
+  readonly _tag = 'Connect'
+
+  constructor(
+    readonly from: Expr<A>,
+    readonly to: Expr<A>,
+  ) {
+    Object.freeze(this)
+  }
+}
+
+/** Construction syntax, which may denote cycles, self-loops, or repeated vertices. */
+export type Expr<A> = Empty<A> | Vertex<A> | Overlay<A> | Connect<A>
+
+export function empty<A = never>(): Expr<A> {
+  return new Empty<A>()
+}
+
+export function vertex<A>(value: A): Expr<A> {
+  return new Vertex(value)
+}
+
+export function overlay<A>(left: Expr<A>, right: Expr<A>): Expr<A> {
+  return new Overlay(left, right)
+}
+
+export function connect<A>(from: Expr<A>, to: Expr<A>): Expr<A> {
+  return new Connect(from, to)
+}
+
+export function algebra<A>(): Algebra.Algebra<A, Expr<A>> {
+  return { empty, vertex, overlay, connect }
+}
+
+/**
+ * Interpret finite syntax in left-to-right occurrence order, without recursive
+ * calls. Shared subexpressions are visited each time they occur in the syntax.
+ */
+export function fold<A, G>(expression: Expr<A>, interpreter: Algebra.Algebra<A, G>): G {
+  type Branch = Overlay<A> | Connect<A>
+  type Frame =
+    | { readonly _tag: 'Left'; readonly node: Branch }
+    | { readonly _tag: 'Right'; readonly node: Branch; readonly left: G }
+
+  const stack: Frame[] = []
+  let current = expression
+  while (true) {
+    let value: G
+    switch (current._tag) {
+      case 'Empty':
+        value = interpreter.empty()
+        break
+      case 'Vertex':
+        value = interpreter.vertex(current.value)
+        break
+      case 'Overlay':
+        stack.push({ _tag: 'Left', node: current })
+        current = current.left
+        continue
+      case 'Connect':
+        stack.push({ _tag: 'Left', node: current })
+        current = current.from
+        continue
+    }
+
+    while (true) {
+      const frame = stack.pop()
+      if (frame === undefined) return value
+      if (frame._tag === 'Left') {
+        stack.push({ _tag: 'Right', node: frame.node, left: value })
+        current = frame.node._tag === 'Overlay' ? frame.node.right : frame.node.to
+        break
+      }
+      value =
+        frame.node._tag === 'Overlay'
+          ? interpreter.overlay(frame.left, value)
+          : interpreter.connect(frame.left, value)
+    }
+  }
+}
+
+/** Map each vertex occurrence; this may identify previously distinct vertices. */
+export function map<A, B>(expression: Expr<A>, f: (value: A) => B): Expr<B> {
+  return fold(expression, { ...algebra<B>(), vertex: (value: A) => vertex(f(value)) })
+}
+
+/** Substitute an expression for each vertex occurrence. */
+export function flatMap<A, B>(expression: Expr<A>, f: (value: A) => Expr<B>): Expr<B> {
+  return fold(expression, { ...algebra<B>(), vertex: f })
+}
+
+export function edge<A>(source: A, target: A): Expr<A> {
+  return Algebra.edge(algebra<A>(), source, target)
+}
+
+export function vertices<A>(values: Iterable<A>): Expr<A> {
+  return Algebra.vertices(algebra<A>(), values)
+}
+
+export function edges<A>(values: Iterable<readonly [A, A]>): Expr<A> {
+  return Algebra.edges(algebra<A>(), values)
+}
+
+export function path<A>(values: Iterable<A>): Expr<A> {
+  return Algebra.path(algebra<A>(), values)
+}

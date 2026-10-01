@@ -1,0 +1,254 @@
+import { Effect, Order, Result } from 'effect'
+import { describe, expect, it } from 'vitest'
+import * as Dag from './dag.js'
+import * as Expr from './expression.js'
+import * as Graph from './directed-graph.js'
+
+function expectTopological<A>(dag: Dag.Dag<A>) {
+  const graph = Dag.toDirected(dag)
+  const compare = Graph.order(graph)
+  const sorted = Dag.topologicalOrder(dag)
+  expect([...sorted].sort(compare)).toEqual(Graph.vertexList(graph))
+  for (const [source, target] of Graph.edgeList(graph)) {
+    expect(sorted.findIndex((value) => compare(value, source) === 0)).toBeLessThan(
+      sorted.findIndex((value) => compare(value, target) === 0),
+    )
+  }
+}
+
+function expectCycle<A>(graph: Graph.DirectedGraph<A>, failure: Dag.CycleDetected<A>) {
+  expect(failure._tag).toBe('CycleDetected')
+  expect(failure.cycle.length).toBeGreaterThanOrEqual(2)
+  const cycle = failure.cycle
+  expect(Graph.order(graph)(cycle[0], cycle[cycle.length - 1]!)).toBe(0)
+  for (let index = 1; index < cycle.length; index++) {
+    expect(Graph.hasEdge(graph, cycle[index - 1]!, cycle[index]!)).toBe(true)
+  }
+}
+
+const compile = (expression: Expr.Expr<number>) =>
+  Result.getOrThrow(Dag.compile(expression, Order.Number))
+
+describe('DAG validation', () => {
+  it('validates every relation on three vertices against a permutation oracle', () => {
+    const pairs: [number, number][] = []
+    for (let source = 0; source < 3; source++) {
+      for (let target = 0; target < 3; target++) pairs.push([source, target])
+    }
+    // A topological permutation exists iff the graph is acyclic; independent of DFS/Kahn.
+    const permutations = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ]
+    for (let mask = 0; mask < 512; mask++) {
+      const edges = pairs.filter((_, index) => (mask & (1 << index)) !== 0)
+      const graph = Graph.fromVerticesAndEdges([0, 1, 2], edges, Order.Number)
+      const acyclic = permutations.some((order) =>
+        edges.every(([source, target]) => order.indexOf(source) < order.indexOf(target)),
+      )
+      const result = Dag.fromDirected(graph)
+      expect(Result.isSuccess(result), `edge mask ${mask}`).toBe(acyclic)
+      if (Result.isSuccess(result)) {
+        expect(Graph.edgeList(Dag.toDirected(result.success))).toEqual(edges)
+        expectTopological(result.success)
+      } else expectCycle(graph, result.failure)
+    }
+  })
+
+  it('handles empty graphs, isolated vertices and multiple terminals', () => {
+    expect(Dag.topologicalOrder(Dag.empty(Order.Number))).toEqual([])
+    expect(Dag.sources(Dag.empty(Order.Number))).toEqual([])
+    expect(Dag.sinks(Dag.empty(Order.Number))).toEqual([])
+    const single = Dag.vertex(7, Order.Number)
+    expect(Dag.sources(single)).toEqual([7])
+    expect(Dag.sinks(single)).toEqual([7])
+    const graph = compile(
+      Expr.overlay(
+        Expr.edges([
+          [1, 3],
+          [2, 3],
+          [2, 4],
+        ]),
+        Expr.vertex(5),
+      ),
+    )
+    expectTopological(graph)
+    expect(Dag.sources(graph)).toEqual([1, 2, 5])
+    expect(Dag.sinks(graph)).toEqual([3, 4, 5])
+  })
+
+  it('preserves acyclicity and exact topology under induce and reverse', () => {
+    const dag = compile(Expr.overlay(Expr.path([1, 2, 3]), Expr.vertex(4)))
+    const induced = Dag.induce(dag, (value) => value !== 2)
+    expect(Graph.vertexList(Dag.toDirected(induced))).toEqual([1, 3, 4])
+    expect(Graph.edgeList(Dag.toDirected(induced))).toEqual([])
+    expectTopological(induced)
+    const reversed = Dag.reverse(dag)
+    expect(Graph.edgeList(Dag.toDirected(reversed))).toEqual([
+      [2, 1],
+      [3, 2],
+    ])
+    expectTopological(reversed)
+    expect(Graph.edgeList(Dag.toDirected(dag))).toEqual([
+      [1, 2],
+      [2, 3],
+    ])
+    const order = Dag.topologicalOrder(dag)
+    try {
+      ;(order as number[]).reverse()
+    } catch {
+      /* Frozen views may reject mutation. */
+    }
+    expectTopological(dag)
+  })
+
+  it('checks cycles created by merging non-adjacent vertices and by target identity', () => {
+    const dag = compile(Expr.path([1, 2, 3]))
+    const mapped = Dag.mapVertices(dag, (value) => (value === 3 ? 1 : value), Order.Number)
+    expect(Result.isFailure(mapped)).toBe(true)
+    if (Result.isFailure(mapped))
+      expectCycle(
+        Graph.mapVertices(Dag.toDirected(dag), (value) => (value === 3 ? 1 : value), Order.Number),
+        mapped.failure,
+      )
+    const targetOrder: Order.Order<number> = () => 0
+    const collapsed = Dag.mapVertices(dag, (value) => value, targetOrder)
+    expect(Result.isFailure(collapsed)).toBe(true)
+    if (Result.isFailure(collapsed)) expect(collapsed.failure.cycle).toEqual([1, 1])
+    expectTopological(Result.getOrThrow(Dag.mapVertices(dag, (value) => -value, Order.Number)))
+  })
+
+  it('respects comparator distinctions that JavaScript Map would collapse', async () => {
+    const signedZero: Order.Order<number> = (left, right) =>
+      Object.is(left, right)
+        ? 0
+        : Object.is(left, -0)
+          ? -1
+          : Object.is(right, -0)
+            ? 1
+            : Order.Number(left, right)
+    const dag = Result.getOrThrow(Dag.compile(Expr.edge(-0, +0), signedZero))
+    expectTopological(dag)
+    const mapped = await Effect.runPromise(
+      Dag.mapVerticesEffect(
+        dag,
+        (value) => Effect.succeed(Object.is(value, -0) ? 'minus' : 'plus'),
+        Order.String,
+      ),
+    )
+    expect(Graph.edgeList(Dag.toDirected(mapped))).toEqual([['minus', 'plus']])
+  })
+})
+
+describe('Effect vertex mapping', () => {
+  it('is lazy, sequential, repeatable and maps each semantic vertex once', async () => {
+    const dag = compile(Expr.overlay(Expr.edge(3, 1), Expr.edge(3, 2)))
+    const trace: string[] = []
+    const program = Dag.mapVerticesEffect(
+      dag,
+      (value) => {
+        trace.push(`call ${value}`)
+        return Effect.promise(async () => {
+          trace.push(`start ${value}`)
+          await Promise.resolve()
+          trace.push(`end ${value}`)
+          return value * 10
+        })
+      },
+      Order.Number,
+    )
+    expect(trace).toEqual([])
+    const result = await Effect.runPromise(program)
+    const expected = [1, 2, 3].flatMap((value) => [
+      `call ${value}`,
+      `start ${value}`,
+      `end ${value}`,
+    ])
+    expect(trace).toEqual(expected)
+    expect(Graph.edgeList(Dag.toDirected(result))).toEqual([
+      [30, 10],
+      [30, 20],
+    ])
+    expectTopological(result)
+    await Effect.runPromise(program)
+    expect(trace).toEqual([...expected, ...expected])
+  })
+
+  it('preserves callback failures and stops before later effects', async () => {
+    const failure = { _tag: 'LookupFailed' as const }
+    const visited: number[] = []
+    const result = await Effect.runPromise(
+      Effect.result(
+        Dag.mapVerticesEffect(
+          compile(Expr.path([1, 2, 3])),
+          (value) =>
+            Effect.suspend(() => {
+              visited.push(value)
+              return value === 2 ? Effect.fail(failure) : Effect.succeed(value)
+            }),
+          Order.Number,
+        ),
+      ),
+    )
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) expect(result.failure).toBe(failure)
+    expect(visited).toEqual([1, 2])
+  })
+
+  it('reports mapped cycles through the Effect error channel', async () => {
+    const dag = compile(Expr.path([1, 2, 3]))
+    const result = await Effect.runPromise(
+      Effect.result(
+        Dag.mapVerticesEffect(
+          dag,
+          (value) => Effect.succeed(value === 3 ? 1 : value),
+          Order.Number,
+        ),
+      ),
+    )
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result))
+      expectCycle(
+        Graph.fromVerticesAndEdges(
+          [1, 2],
+          [
+            [1, 2],
+            [2, 1],
+          ],
+          Order.Number,
+        ),
+        result.failure,
+      )
+  })
+
+  it('does not invoke the callback for an empty graph', async () => {
+    const result = await Effect.runPromise(
+      Dag.mapVerticesEffect(
+        Dag.empty(Order.Number),
+        () => {
+          throw new Error('unexpected callback')
+        },
+        Order.String,
+      ),
+    )
+    expect(Graph.vertexList(Dag.toDirected(result))).toEqual([])
+  })
+})
+
+// The type checker guards the comparison domain and prevents unvalidated literals.
+function checkOpaqueTypes(narrow: Dag.Dag<'a'>, directed: Graph.DirectedGraph<'a'>) {
+  // @ts-expect-error A DAG cannot widen its captured comparison domain.
+  const widened: Dag.Dag<string> = narrow
+  // @ts-expect-error Directed topology cannot widen its captured comparison domain.
+  const widenedDirected: Graph.DirectedGraph<string> = directed
+  // @ts-expect-error Only checked constructors can establish the DAG invariant.
+  const forged: Dag.Dag<number> = {}
+  // @ts-expect-error Only constructors can establish directed topology invariants.
+  const forgedDirected: Graph.DirectedGraph<number> = {}
+  return [widened, widenedDirected, forged, forgedDirected]
+}
+void checkOpaqueTypes
