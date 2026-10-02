@@ -8,6 +8,13 @@ import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
 import * as Dag from './dag.js'
 
+const direct: Algebra.Algebra<number, Graph.DirectedGraph<number>> = {
+  empty: () => Graph.empty(Order.Number),
+  vertex: Graph.vertex(Order.Number),
+  overlay: (left, right) => left.overlay(right),
+  connect: (left, right) => left.connect(right),
+}
+
 // Fresh random seeds by default; fast-check reports the shrunk case, seed and path.
 // Replay one test with FC_SEED=... FC_PATH=... pnpm exec vitest run src/graph-properties.test.ts -t 'test name'.
 const runs = {
@@ -188,11 +195,8 @@ describe('generated algebraic graph semantics', () => {
       fc.property(expression, (node) => {
         const expected = meaning(node)
         expectQueries(evaluate(node), expected)
-        expectQueries(
-          Graph.build(Order.Number, (algebra) => Expr.fold(node, algebra)),
-          expected,
-        )
-        expectDagResult(Dag.compile(node, Order.Number), expected)
+        expectQueries(Expr.fold(node, direct), expected)
+        expectDagResult(Dag.make(evaluate(node)), expected)
       }),
       runs,
     )
@@ -262,17 +266,11 @@ describe('generated algebraic graph semantics', () => {
         const pairs = values
           .slice(1)
           .map((target, index): [number, number] => [values[index]!, target])
-        expect(
-          topology(Graph.build(Order.Number, (direct) => Algebra.vertices(direct, once(values)))),
-        ).toEqual(relation(values, []))
+        expect(topology(Algebra.vertices(direct, once(values)))).toEqual(relation(values, []))
         expect(topology(evaluate(Expr.vertices(once(values))))).toEqual(relation(values, []))
-        expect(
-          topology(Graph.build(Order.Number, (direct) => Algebra.edges(direct, once(pairs)))),
-        ).toEqual(relation([], pairs))
+        expect(topology(Algebra.edges(direct, once(pairs)))).toEqual(relation([], pairs))
         expect(topology(evaluate(Expr.edges(once(pairs))))).toEqual(relation([], pairs))
-        expect(
-          topology(Graph.build(Order.Number, (direct) => Algebra.path(direct, once(values)))),
-        ).toEqual(relation(values, pairs))
+        expect(topology(Algebra.path(direct, once(values)))).toEqual(relation(values, pairs))
         expect(topology(evaluate(Expr.path(once(values))))).toEqual(relation(values, pairs))
       }),
       runs,
@@ -374,7 +372,7 @@ describe('generated DAG validation and transformations', () => {
   it('accepts exactly acyclic relations and otherwise returns an actual cycle', () => {
     fc.assert(
       fc.property(arbitraryRelation, (expected) => {
-        expectDagResult(Dag.fromDirected(fromRelation(expected)), expected)
+        expectDagResult(Dag.make(fromRelation(expected)), expected)
       }),
       runs,
     )
@@ -383,7 +381,7 @@ describe('generated DAG validation and transformations', () => {
   it('validates arbitrary DAGs and preserves their proofs under reversal and deletion', () => {
     fc.assert(
       fc.property(acyclicRelation, fc.func(fc.boolean()), (expected, keep) => {
-        const result = Dag.fromDirected(fromRelation(expected))
+        const result = Dag.make(fromRelation(expected))
         expectDagResult(result, expected)
         const dag = Result.getOrThrow(result)
         expectDagResult(
@@ -409,7 +407,7 @@ describe('generated DAG validation and transformations', () => {
   it('rechecks mapped identities without dropping loops or longer cycles', () => {
     fc.assert(
       fc.property(acyclicRelation, fc.func(label), (expected, f) => {
-        const dag = Result.getOrThrow(Dag.fromDirected(fromRelation(expected)))
+        const dag = Result.getOrThrow(Dag.make(fromRelation(expected)))
         expectDagResult(Dag.mapVertices(dag, f, Order.Number), mappedRelation(expected, f))
       }),
       runs,
@@ -419,7 +417,7 @@ describe('generated DAG validation and transformations', () => {
   it('effectful mapping visits each semantic vertex once and validates the mapped relation', async () => {
     await fc.assert(
       fc.asyncProperty(acyclicRelation, fc.func(label), async (expected, f) => {
-        const dag = Result.getOrThrow(Dag.fromDirected(fromRelation(expected)))
+        const dag = Result.getOrThrow(Dag.make(fromRelation(expected)))
         const seen: number[] = []
         const program = Dag.mapVerticesEffect(
           dag,

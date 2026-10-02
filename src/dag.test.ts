@@ -26,10 +26,28 @@ function expectCycle<A>(graph: Graph.DirectedGraph<A>, failure: Dag.CycleDetecte
   }
 }
 
-const compile = (expression: Expr.Expr<number>) =>
-  Result.getOrThrow(Dag.compile(expression, Order.Number))
+const makeDag = (expression: Expr.Expr<number>) =>
+  Result.getOrThrow(Dag.make(Graph.evaluate(expression, Order.Number)))
 
 describe('DAG validation', () => {
+  it('makes a DAG from fluent topology and rejects cycles introduced by later composition', () => {
+    const vertex = Graph.vertex(Order.String)
+    const path = vertex('a')
+      .connect(vertex('b'))
+      .overlay(vertex('b').connect(vertex('c')))
+    const dag = Result.getOrThrow(Dag.make(path))
+    expectTopological(dag)
+    expect(Graph.edgeList(Dag.toDirected(dag))).toEqual([
+      ['a', 'b'],
+      ['b', 'c'],
+    ])
+    const cyclic = path.overlay(vertex('c').connect(vertex('a')))
+    const result = Dag.make(cyclic)
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) expectCycle(cyclic, result.failure)
+    expectTopological(dag)
+  })
+
   it('validates every relation on three vertices against a permutation oracle', () => {
     const pairs: [number, number][] = []
     for (let source = 0; source < 3; source++) {
@@ -50,7 +68,7 @@ describe('DAG validation', () => {
       const acyclic = permutations.some((order) =>
         edges.every(([source, target]) => order.indexOf(source) < order.indexOf(target)),
       )
-      const result = Dag.fromDirected(graph)
+      const result = Dag.make(graph)
       expect(Result.isSuccess(result), `edge mask ${mask}`).toBe(acyclic)
       if (Result.isSuccess(result)) {
         expect(Graph.edgeList(Dag.toDirected(result.success))).toEqual(edges)
@@ -63,10 +81,10 @@ describe('DAG validation', () => {
     expect(Dag.topologicalOrder(Dag.empty(Order.Number))).toEqual([])
     expect(Dag.sources(Dag.empty(Order.Number))).toEqual([])
     expect(Dag.sinks(Dag.empty(Order.Number))).toEqual([])
-    const single = Dag.vertex(7, Order.Number)
+    const single = Dag.vertex(Order.Number)(7)
     expect(Dag.sources(single)).toEqual([7])
     expect(Dag.sinks(single)).toEqual([7])
-    const graph = compile(
+    const graph = makeDag(
       Expr.overlay(
         Expr.edges([
           [1, 3],
@@ -82,7 +100,7 @@ describe('DAG validation', () => {
   })
 
   it('preserves acyclicity and exact topology under induce and reverse', () => {
-    const dag = compile(Expr.overlay(Expr.path([1, 2, 3]), Expr.vertex(4)))
+    const dag = makeDag(Expr.overlay(Expr.path([1, 2, 3]), Expr.vertex(4)))
     const induced = Dag.induce(dag, (value) => value !== 2)
     expect(Graph.vertexList(Dag.toDirected(induced))).toEqual([1, 3, 4])
     expect(Graph.edgeList(Dag.toDirected(induced))).toEqual([])
@@ -107,7 +125,7 @@ describe('DAG validation', () => {
   })
 
   it('checks cycles created by merging non-adjacent vertices and by target identity', () => {
-    const dag = compile(Expr.path([1, 2, 3]))
+    const dag = makeDag(Expr.path([1, 2, 3]))
     const mapped = Dag.mapVertices(dag, (value) => (value === 3 ? 1 : value), Order.Number)
     expect(Result.isFailure(mapped)).toBe(true)
     if (Result.isFailure(mapped))
@@ -131,7 +149,7 @@ describe('DAG validation', () => {
           : Object.is(right, -0)
             ? 1
             : Order.Number(left, right)
-    const dag = Result.getOrThrow(Dag.compile(Expr.edge(-0, +0), signedZero))
+    const dag = Result.getOrThrow(Dag.make(Graph.evaluate(Expr.edge(-0, +0), signedZero)))
     expectTopological(dag)
     const mapped = await Effect.runPromise(
       Dag.mapVerticesEffect(
@@ -146,7 +164,7 @@ describe('DAG validation', () => {
 
 describe('Effect vertex mapping', () => {
   it('is lazy, sequential, repeatable and maps each semantic vertex once', async () => {
-    const dag = compile(Expr.overlay(Expr.edge(3, 1), Expr.edge(3, 2)))
+    const dag = makeDag(Expr.overlay(Expr.edge(3, 1), Expr.edge(3, 2)))
     const trace: string[] = []
     const program = Dag.mapVerticesEffect(
       dag,
@@ -184,7 +202,7 @@ describe('Effect vertex mapping', () => {
     const result = await Effect.runPromise(
       Effect.result(
         Dag.mapVerticesEffect(
-          compile(Expr.path([1, 2, 3])),
+          makeDag(Expr.path([1, 2, 3])),
           (value) =>
             Effect.suspend(() => {
               visited.push(value)
@@ -200,7 +218,7 @@ describe('Effect vertex mapping', () => {
   })
 
   it('reports mapped cycles through the Effect error channel', async () => {
-    const dag = compile(Expr.path([1, 2, 3]))
+    const dag = makeDag(Expr.path([1, 2, 3]))
     const result = await Effect.runPromise(
       Effect.result(
         Dag.mapVerticesEffect(

@@ -1,7 +1,6 @@
 /** Validated acyclic topology. Arbitrary vertex identification must be checked again. */
 import { Effect, Result, type Order } from 'effect'
 import * as Directed from './directed-graph.js'
-import type { Expr } from './expression.js'
 import { indexOf } from './internal/ordered.js'
 
 const state: unique symbol = Symbol('Dag')
@@ -27,9 +26,7 @@ function validated<A>(graph: Directed.DirectedGraph<A>, topological: ReadonlyArr
 }
 
 /** Validate using iterative DFS; failures carry actual cycle edges, not leftover vertices. */
-export function fromDirected<A>(
-  graph: Directed.DirectedGraph<A>,
-): Result.Result<Dag<A>, CycleDetected<A>> {
+export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>, CycleDetected<A>> {
   const vertices = Directed.vertexList(graph)
   const compare = Directed.order(graph)
   const successors = vertices.map((value) =>
@@ -79,19 +76,13 @@ export function fromDirected<A>(
   return Result.succeed(validated(graph, finished.reverse()))
 }
 
-export function compile<A>(
-  expression: Expr<A>,
-  order: Order.Order<A>,
-): Result.Result<Dag<A>, CycleDetected<A>> {
-  return fromDirected(Directed.evaluate(expression, order))
-}
-
 export function empty<A>(order: Order.Order<A>): Dag<A> {
   return validated(Directed.fromVerticesAndEdges([], [], order), [])
 }
 
-export function vertex<A>(value: A, order: Order.Order<A>): Dag<A> {
-  return validated(Directed.fromVerticesAndEdges([value], [], order), [value])
+export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
+  const singleton = Directed.vertex(order)
+  return (value) => validated(singleton(value), [value])
 }
 
 /** Share the immutable topology without weakening the original value. */
@@ -131,7 +122,7 @@ export function mapVertices<A, B>(
   mapVertex: (value: A) => B,
   targetOrder: Order.Order<B>,
 ): Result.Result<Dag<B>, CycleDetected<B>> {
-  return fromDirected(Directed.mapVertices(toDirected(dag), mapVertex, targetOrder))
+  return make(Directed.mapVertices(toDirected(dag), mapVertex, targetOrder))
 }
 
 /**

@@ -13,19 +13,23 @@ The initial core is implemented. The package remains private while its API takes
 | `DirectedGraph` | Evaluated topology under a chosen vertex identity, including cyclic graphs                        |
 | `Dag`           | Validated acyclic topology with a cached topological order                                        |
 
-`overlay` unions graphs. `connect` also adds every edge from a vertex in its left operand to a vertex in its right operand. An expression can describe cycles; DAG compilation checks for them.
+`overlay` unions graphs. `connect` also adds every edge from a vertex in its left operand to a vertex in its right operand. An expression can describe cycles; DAG construction checks for them.
 
 ```ts
 import { Effect, Order } from 'effect'
-import { Dag, Expr } from 'algebraic-graphs-ts'
+import { Dag, DirectedGraph } from 'algebraic-graphs-ts'
 
-const expression = Expr.overlay(
-  Expr.path(['start', 'left', 'finish']),
-  Expr.path(['start', 'right', 'finish']),
-)
+const vertex = DirectedGraph.vertex(Order.String)
+const left = vertex('start')
+  .connect(vertex('left'))
+  .overlay(vertex('left').connect(vertex('finish')))
+const right = vertex('start')
+  .connect(vertex('right'))
+  .overlay(vertex('right').connect(vertex('finish')))
+const graph = left.overlay(right)
 
 const program = Effect.gen(function* () {
-  const dag = yield* Effect.fromResult(Dag.compile(expression, Order.String))
+  const dag = yield* Effect.fromResult(Dag.make(graph))
   return {
     sources: Dag.sources(dag), // ['start']
     sinks: Dag.sinks(dag), // ['finish']
@@ -48,34 +52,45 @@ Graph storage, output arrays, edge tuples, expression nodes and cycle diagnostic
 
 ## DAG guarantees
 
-`Dag.compile` and `Dag.fromDirected` return `Result<Dag<A>, CycleDetected<A>>`. A failure contains a closed directed cycle, with its first vertex repeated at the end. A self-loop produces `[a, a]`.
+`Dag.make(graph)` returns `Result<Dag<A>, CycleDetected<A>>`. A failure contains a closed directed cycle, with its first vertex repeated at the end. A self-loop produces `[a, a]`.
 
 A valid DAG may be empty or have several sources and sinks. Topological order is deterministic, but unrelated vertices need not appear in comparator order. `Dag.toDirected` shares the immutable topology.
 
 - `Dag.induce` and `Dag.reverse` preserve acyclicity without revalidation.
 - `Dag.mapVertices` returns a checked result: identifying vertices can introduce cycles.
 - `Dag.mapVerticesEffect` runs the callback sequentially, once per semantic vertex in comparator order, then checks the mapped graph. Callback failures retain their error type. Already executed effects are not rolled back.
-- Compose arbitrary graphs through expressions and validate at the boundary. There is no unchecked `Dag.connect` or `Dag.overlay`.
+- Compose directed graphs freely and validate with `Dag.make` when acyclicity is required. There is no unchecked `Dag.connect` or `Dag.overlay`.
 
 Expression `map` and `flatMap` visit **occurrences**, which can include the same vertex several times. Evaluated graph transformations visit each semantic vertex once. Effect is required, but pure construction and successful DAG queries are ordinary synchronous functions.
 
 ## Direct construction
 
-Builders can target topology without creating an expression:
+Choose the comparison rule once by partially applying the vertex constructor:
 
 ```ts
 import { Order } from 'effect'
-import { Algebra, Dag, DirectedGraph } from 'algebraic-graphs-ts'
+import { Dag, DirectedGraph } from 'algebraic-graphs-ts'
 
-const graph = DirectedGraph.build(Order.String, (algebra) => Algebra.path(algebra, ['a', 'b', 'c']))
-const checked = Dag.fromDirected(graph)
+const vertex = DirectedGraph.vertex(Order.String)
+const ab = vertex('a').connect(vertex('b'))
+const bc = vertex('b').connect(vertex('c'))
+const graph = ab.overlay(bc)
+const checked = Dag.make(graph)
 ```
 
-The callback is generic over its fragment type: it can combine values created by its supplied algebra, while TypeScript rejects completed graphs or fragments from another construction. The interpreter remains private, and ordinary composition needs no comparator-compatibility checks.
+The resulting graphs are immediately queryable with functions such as `DirectedGraph.successors(graph, 'a')`. They can be stored and composed later without a callback scope. `DirectedGraph.empty(order)` creates an empty graph with the same identity policy. `DirectedGraph.connect(left, right)` and `DirectedGraph.overlay(left, right)` also provide function forms of the methods. `Dag.vertex(order)(value)` creates a singleton whose acyclicity is already known.
 
-To include an existing graph explicitly, use `Expr.fold(DirectedGraph.toExpression(graph), algebra)` inside the callback. This reinterprets the snapshot under the chosen order and may merge vertices; it does not recover previously merged values or construction history. DAG validation must follow construction if acyclicity is required.
+Composition requires the **same comparator function object** on both operands, including empty graphs. Different functions throw a `TypeError`, even if they happen to implement equivalent comparisons. Reuse a named order or the partially applied constructor; do not recreate custom orders for each vertex. Left-operand representatives win when identities overlap.
 
-For large expression builds, prefer `DirectedGraph.evaluate` or `Dag.compile`: evaluation accumulates edges in one builder and avoids intermediate immutable adjacency graphs. Repeated operations inside `build` materialize each intermediate graph.
+To explicitly reinterpret existing topology under another order:
+
+```ts
+const reinterpreted = DirectedGraph.evaluate(DirectedGraph.toExpression(graph), anotherOrder)
+```
+
+Reinterpretation can merge vertices and create cycles; it cannot recover previously merged values or original construction history.
+
+Each fluent operation materializes an immutable graph. For large constructions, expression evaluation remains available: `DirectedGraph.evaluate(expression, order)` accumulates edges in one builder and avoids intermediate adjacency graphs. Pass its result to `Dag.make` if acyclicity is required. Chained `connect` adds all edges between its operands: `a.connect(b).connect(c)` includes a direct edge from a to c as well as a to b and b to c.
 
 ## Scope
 

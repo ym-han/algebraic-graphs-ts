@@ -1,7 +1,6 @@
 /** Immutable directed topology. Comparator equality is vertex identity. */
 import type { Order } from 'effect'
 import { match } from 'ts-pattern'
-import type { Algebra } from './algebra.js'
 import * as Expression from './expression.js'
 import { assertNever } from './internal/assert-never.js'
 import { indexOf } from './internal/ordered.js'
@@ -11,6 +10,10 @@ declare const DirectedGraphTypeId: unique symbol
 /** Payloads and their comparison behavior must remain stable for this value's lifetime. */
 export interface DirectedGraph<A> {
   readonly [DirectedGraphTypeId]: (value: A) => A
+  /** Union topology. Both graphs must carry the same comparator function. */
+  overlay(other: DirectedGraph<A>): DirectedGraph<A>
+  /** Add every left-to-right edge. Both graphs must carry the same comparator function. */
+  connect(other: DirectedGraph<A>): DirectedGraph<A>
 }
 
 interface State<A> {
@@ -28,6 +31,14 @@ class GraphValue<A> implements DirectedGraph<A> {
   constructor(state: State<A>) {
     this.#state = state
     Object.freeze(this)
+  }
+
+  overlay(other: DirectedGraph<A>): DirectedGraph<A> {
+    return overlay(this, other)
+  }
+
+  connect(other: DirectedGraph<A>): DirectedGraph<A> {
+    return connect(this, other)
   }
 
   static state<A>(graph: DirectedGraph<A>): State<A> {
@@ -288,40 +299,51 @@ export function toExpression<A>(graph: DirectedGraph<A>): Expression.Expr<A> {
   return result
 }
 
+/** Choose vertex identity once, then reuse the returned singleton constructor. */
+export function vertex<A>(compare: Order.Order<A>): (value: A) => DirectedGraph<A> {
+  return (value) => fromVerticesAndEdges([value], [], compare)
+}
+
+export function empty<A>(compare: Order.Order<A>): DirectedGraph<A> {
+  return fromVerticesAndEdges([], [], compare)
+}
+
 /**
- * Construct topology under one comparison policy. The callback's abstract graph type
- * admits only fragments made by this algebra, so composition needs no policy checks.
- * Use fold(toExpression(graph), algebra) inside the callback to explicitly reinterpret
- * an existing snapshot under the selected order.
+ * Union both graphs, retaining left representatives when identities overlap.
+ * Throws TypeError if the operands carry different comparator function objects.
  */
-export function build<A>(
-  compare: Order.Order<A>,
-  construct: <G>(algebra: Algebra<A, G>) => G,
+export function overlay<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
+  return combine(left, right, false)
+}
+
+/**
+ * Union both graphs and add every edge from a left vertex to a right vertex.
+ * Throws TypeError if the operands carry different comparator function objects.
+ */
+export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
+  return combine(left, right, true)
+}
+
+function combine<A>(
+  left: DirectedGraph<A>,
+  right: DirectedGraph<A>,
+  addConnections: boolean,
 ): DirectedGraph<A> {
-  function combine(
-    left: DirectedGraph<A>,
-    right: DirectedGraph<A>,
-    connect: boolean,
-  ): DirectedGraph<A> {
-    function* edges(): Generator<readonly [A, A]> {
-      yield* edgeList(left)
-      yield* edgeList(right)
-      if (connect) {
-        for (const source of vertexList(left)) {
-          for (const target of vertexList(right)) yield [source, target]
-        }
+  const compare = order(left)
+  // Function identity is checkable; equivalence of arbitrary comparators is not.
+  if (compare !== order(right)) {
+    throw new TypeError('Graph composition requires the same Order function on both operands')
+  }
+  function* edges(): Generator<readonly [A, A]> {
+    yield* edgeList(left)
+    yield* edgeList(right)
+    if (addConnections) {
+      for (const source of vertexList(left)) {
+        for (const target of vertexList(right)) yield [source, target]
       }
     }
-    return fromVerticesAndEdges([...vertexList(left), ...vertexList(right)], edges(), compare)
   }
-  return construct<DirectedGraph<A>>(
-    Object.freeze({
-      empty: () => fromVerticesAndEdges([], [], compare),
-      vertex: (value: A) => fromVerticesAndEdges([value], [], compare),
-      overlay: (left: DirectedGraph<A>, right: DirectedGraph<A>) => combine(left, right, false),
-      connect: (left: DirectedGraph<A>, right: DirectedGraph<A>) => combine(left, right, true),
-    }),
-  )
+  return fromVerticesAndEdges([...vertexList(left), ...vertexList(right)], edges(), compare)
 }
 
 /** Compares exact topology after interpreting both operands under the explicit order. */
