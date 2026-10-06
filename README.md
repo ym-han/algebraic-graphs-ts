@@ -2,7 +2,7 @@
 
 Algebraic graph construction and immutable, validated DAGs for TypeScript, using Effect 4.
 
-The initial core is implemented. The package remains private while its API takes shape.
+The initial core is implemented.
 
 ## Model
 
@@ -94,7 +94,7 @@ Each fluent operation materializes an immutable graph. For large constructions, 
 
 ## Scope
 
-Undirected graphs, unique-terminal refinement (`TwoTerminalDag`), path enumeration, serialization, ladder annotations are later work. The package preserves exact edges; it does not identify graphs merely because their reachability is the same.
+Undirected graphs, path enumeration and serialization are later work. The package preserves exact edges; it does not identify graphs merely because their reachability is the same.
 
 The [core specification](cc-notes/specs/dag-core.md) records graph semantics, identity, ownership and validation guarantees.
 
