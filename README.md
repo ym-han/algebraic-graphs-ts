@@ -134,7 +134,7 @@ Effect is a required peer dependency with a pinned development version. Version 
 
 The suite combines focused regression tests, exhaustive validation of all 512 directed relations on three vertices, compile-time opacity checks, and fast-check properties. Each property runs 200 generated cases with shrinking. Generated expressions are checked against an independent finite vertex/edge relation; generated cycle checks use a reachability oracle independent of the implementation's DFS.
 
-Relevant laws and scenarios are adapted from Haskell alga and earlier graph tests. See the [test rationale and source mapping](cc-notes/test/justifications.md) for coverage and intentional differences from those libraries.
+Relevant laws and scenarios are adapted from Haskell alga. See the [test rationale and source mapping](cc-notes/test/justifications.md) for coverage and intentional differences from it.
 
 Run just the properties:
 

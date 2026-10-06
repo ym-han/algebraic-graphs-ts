@@ -202,7 +202,7 @@ describe('generated algebraic graph semantics', () => {
     )
   })
 
-  // Mathematical laws adapted from alga Generic.hs and earlier graph tests.
+  // Mathematical laws adapted from alga Generic.hs.
   // They apply to topology; representative payloads and expression syntax may differ.
   const laws: [
     string,
