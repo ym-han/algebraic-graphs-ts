@@ -1,4 +1,4 @@
-import { Order } from 'effect'
+import { Brand, Order } from 'effect'
 import { describe, expect, it } from 'vitest'
 import * as Algebra from './algebra.js'
 import * as Expr from './expression.js'
@@ -334,5 +334,42 @@ describe('shared constructors and algebra laws', () => {
         }
       }
     }
+  })
+})
+
+// Branding the vertex type ties a comparison rule to that type, as a Haskell newtype selects
+// an Ord instance; graphs built under different vertex types then cannot be composed.
+type Username = Brand.Branded<string, 'Username'>
+const Username = Brand.nominal<Username>()
+const usernameOrder: Order.Order<Username> = Order.mapInput(Order.String, (name: Username) =>
+  name.toLowerCase(),
+)
+
+function checkBrandedVertexTypes() {
+  const user = Graph.vertex(usernameOrder)
+  const plain = Graph.vertex(Order.String)
+  // @ts-expect-error Unbranded topology cannot join a graph whose vertices carry a brand.
+  const mixed = user(Username('a')).connect(plain('b'))
+  // @ts-expect-error The function forms reject the mismatch too.
+  const mixedOverlay = Graph.overlay(plain('a'), user(Username('b')))
+  // @ts-expect-error A plain string is not a branded vertex.
+  const unbranded = user('a')
+  return [mixed, mixedOverlay, unbranded]
+}
+void checkBrandedVertexTypes
+
+describe('branded vertex types', () => {
+  it('compose under the order chosen for the brand', () => {
+    const user = Graph.vertex(usernameOrder)
+    const graph = user(Username('Ada')).connect(
+      user(Username('ada')).overlay(user(Username('Bob'))),
+    )
+    expect(topology(graph)).toEqual({
+      vertices: ['Ada', 'Bob'],
+      edges: [
+        ['Ada', 'Ada'],
+        ['Ada', 'Bob'],
+      ],
+    })
   })
 })

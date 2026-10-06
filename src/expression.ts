@@ -47,7 +47,11 @@ export class Connect<A> {
   }
 }
 
-/** Construction syntax, which may denote cycles, self-loops, or repeated vertices. */
+/**
+ * A graph expression: the tree of operations that builds a graph, not the
+ * graph itself. Evaluating it may produce cycles or self-loops, and the same
+ * vertex may appear several times in the tree.
+ */
 export type Expr<A> = Empty<A> | Vertex<A> | Overlay<A> | Connect<A>
 
 export function empty<A = never>(): Expr<A> {

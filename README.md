@@ -82,6 +82,24 @@ The resulting graphs are immediately queryable with functions such as `DirectedG
 
 Composition requires the **same comparator function object** on both operands, including empty graphs. Different functions throw a `TypeError`, even if they happen to implement equivalent comparisons. Reuse a named order or the partially applied constructor; do not recreate custom orders for each vertex. Left-operand representatives win when identities overlap.
 
+To have the type checker catch mixed comparison rules, brand the vertex type and define its order once, much as a Haskell newtype selects an `Ord` instance:
+
+```ts
+import { Brand, Order } from 'effect'
+
+type Username = Brand.Branded<string, 'Username'>
+const Username = Brand.nominal<Username>()
+const usernameOrder: Order.Order<Username> = Order.mapInput(Order.String, (name: Username) =>
+  name.toLowerCase(),
+)
+
+const user = DirectedGraph.vertex(usernameOrder)
+user(Username('Ada')).connect(user(Username('ada'))) // one vertex, with a self-loop
+user(Username('Ada')).connect(DirectedGraph.vertex(Order.String)('b')) // type error
+```
+
+The runtime check still covers different orders for the same unbranded type.
+
 To explicitly reinterpret existing topology under another order:
 
 ```ts
