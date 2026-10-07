@@ -114,8 +114,6 @@ Each fluent operation materializes an immutable graph. For large constructions, 
 
 Undirected graphs, path enumeration and serialization are later work. The package preserves exact edges; it does not identify graphs merely because their reachability is the same.
 
-The [core specification](cc-notes/specs/dag-core.md) records graph semantics, identity, ownership and validation guarantees.
-
 ## Development
 
 Use the pnpm version recorded in `package.json`.
@@ -134,7 +132,9 @@ Effect is a required peer dependency with a pinned development version. Version 
 
 The suite combines focused regression tests, exhaustive validation of all 512 directed relations on three vertices, compile-time opacity checks, and fast-check properties. Each property runs 200 generated cases with shrinking. Generated expressions are checked against an independent finite vertex/edge relation; generated cycle checks use a reachability oracle independent of the implementation's DFS.
 
-Relevant laws and scenarios are adapted from Haskell alga. See the [test rationale and source mapping](cc-notes/test/justifications.md) for coverage and intentional differences from it.
+Relevant laws and scenarios are adapted from Haskell alga. These are conceptual adaptations, not a complete port: exact topological sequences, textual formatting and APIs absent from this package are not tested.
+
+Assertions accept any valid topological order or cycle witness, and either frozen views or defensive copies, so tests do not pin incidental implementation choices. Stable payloads and lawful comparators are caller preconditions and are not exercised. The generators' finite bounds (expression depth four, small label domains to force collisions, DAGs up to sixteen vertices) provide evidence, not a proof or a scaling benchmark.
 
 Run just the properties:
 
