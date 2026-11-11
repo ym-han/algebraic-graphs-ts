@@ -1,24 +1,23 @@
 # algebraic-graphs-ts
 
-Algebraic graph construction and immutable, validated DAGs for TypeScript, using Effect 4.
-
-The initial core is implemented.
+Algebraic graph construction and immutable, validated DAGs for TypeScript, using Effect 4. The design follows Haskell's [alga](https://github.com/snowleopard/alga).
 
 ## Model
 
-| Module          | Purpose                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| `Algebra`       | Four-operation interface and reusable edge, vertex, edge-list and path builders                   |
-| `Expr`          | Immutable `Empty`, `Vertex`, `Overlay`, `Connect` constructor classes; fold, map and substitution |
-| `DirectedGraph` | Evaluated topology under a chosen vertex identity, including cyclic graphs                        |
-| `Dag`           | Validated acyclic topology with a cached topological order                                        |
+| Module          | Purpose                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------- |
+| `Algebra`       | The four-operation interface, plus vertex, edge, edge-list and path builders                |
+| `Expr`          | Immutable construction syntax (`Empty`, `Vertex`, `Overlay`, `Connect`): fold, map, flatMap |
+| `DirectedGraph` | Evaluated topology under a chosen vertex identity; may contain cycles                       |
+| `Dag`           | Topology proven acyclic, with a cached topological order                                    |
 
-`overlay` unions graphs. `connect` also adds every edge from a vertex in its left operand to a vertex in its right operand. An expression can describe cycles; DAG construction checks for them.
+`overlay` unions two graphs. `connect` also adds an edge from every vertex on the left to every vertex on the right, so `a.connect(b).connect(c)` includes a direct edge from `a` to `c`.
 
 ```ts
 import { Effect, Order } from 'effect'
 import { Dag, DirectedGraph } from 'algebraic-graphs-ts'
 
+// Choose the comparison rule once by partially applying the vertex constructor.
 const vertex = DirectedGraph.vertex(Order.String)
 const left = vertex('start')
   .connect(vertex('left'))
@@ -28,61 +27,23 @@ const right = vertex('start')
   .overlay(vertex('right').connect(vertex('finish')))
 const graph = left.overlay(right)
 
+DirectedGraph.successors(graph, 'start') // ['left', 'right']
+
 const program = Effect.gen(function* () {
   const dag = yield* Effect.fromResult(Dag.make(graph))
-  return {
-    sources: Dag.sources(dag), // ['start']
-    sinks: Dag.sinks(dag), // ['finish']
-    ordered: Dag.topologicalOrder(dag),
-  }
+  return { sources: Dag.sources(dag), sinks: Dag.sinks(dag), ordered: Dag.topologicalOrder(dag) }
 })
-
-const result = Effect.runSync(program)
 ```
 
-Subpath imports are also available: `algebraic-graphs-ts/expression`, `/algebra`, `/directed-graph`, and `/dag`.
+Graphs are queryable as soon as they are built, and can be stored and composed later. `DirectedGraph.empty(order)`, `DirectedGraph.overlay(left, right)` and `DirectedGraph.connect(left, right)` are the function forms. Subpath imports are available: `algebraic-graphs-ts/expression`, `/algebra`, `/directed-graph` and `/dag`.
 
-## Identity and ownership
+## Vertex identity
 
-Pass an Effect `Order.Order<A>` when evaluating an expression or constructing topology. The order must be a lawful total order: consistent and transitive. Two values denote the same vertex exactly when the order returns zero. Vertices and neighbor lists are sorted by that order; duplicate vertices and edges are collapsed. The first encountered equivalent value is retained as the representative.
+Every graph carries an Effect `Order.Order<A>`, which must be a lawful total order. Two values denote the same vertex exactly when the order returns zero. Vertices and neighbour lists are sorted by it, and duplicate vertices and edges collapse.
 
-For expressions, encounter order is left-to-right occurrence order. For `fromVerticesAndEdges`, explicit vertices precede edge endpoints. Transformations visit the source vertex list in comparator order. `DirectedGraph.equals(left, right, order)` compares exact topology after interpreting both operands under the explicitly chosen order.
+When several values denote one vertex, the first one encountered is kept: left to right in an expression, the left operand in `overlay`/`connect`, and explicit vertices before edge endpoints in `fromVerticesAndEdges`. Transformations call their callback once per vertex, in comparator order. Expression `map` and `flatMap` instead visit every occurrence.
 
-Graph storage, output arrays, edge tuples, expression nodes and cycle diagnostics are immutable. Expression classes carry private type markers, so ordinary object literals cannot masquerade as library-created nodes in TypeScript. Vertex payloads remain caller-owned: comparison behavior and identity-relevant fields must stay stable. Use IDs as vertices when associated application data is mutable. Expressions must be finite, trusted syntax; decoding untrusted objects is outside this API.
-
-## DAG guarantees
-
-`Dag.make(graph)` returns `Result<Dag<A>, CycleDetected<A>>`. A failure contains a closed directed cycle, with its first vertex repeated at the end. A self-loop produces `[a, a]`.
-
-A valid DAG may be empty or have several sources and sinks. Topological order is deterministic, but unrelated vertices need not appear in comparator order. `Dag.toDirected` shares the immutable topology.
-
-- `Dag.induce` and `Dag.reverse` preserve acyclicity without revalidation.
-- `Dag.mapVertices` returns a checked result: identifying vertices can introduce cycles.
-- `Dag.mapVerticesEffect` runs the callback sequentially, once per semantic vertex in comparator order, then checks the mapped graph. Callback failures retain their error type. Already executed effects are not rolled back.
-- Compose directed graphs freely and validate with `Dag.make` when acyclicity is required. There is no unchecked `Dag.connect` or `Dag.overlay`.
-
-Expression `map` and `flatMap` visit **occurrences**, which can include the same vertex several times. Evaluated graph transformations visit each semantic vertex once. Effect is required, but pure construction and successful DAG queries are ordinary synchronous functions.
-
-## Direct construction
-
-Choose the comparison rule once by partially applying the vertex constructor:
-
-```ts
-import { Order } from 'effect'
-import { Dag, DirectedGraph } from 'algebraic-graphs-ts'
-
-const vertex = DirectedGraph.vertex(Order.String)
-const ab = vertex('a').connect(vertex('b'))
-const bc = vertex('b').connect(vertex('c'))
-const graph = ab.overlay(bc)
-const checked = Dag.make(graph)
-```
-
-The resulting graphs are immediately queryable with functions such as `DirectedGraph.successors(graph, 'a')`. They can be stored and composed later without a callback scope. `DirectedGraph.empty(order)` creates an empty graph with the same identity policy. `DirectedGraph.connect(left, right)` and `DirectedGraph.overlay(left, right)` also provide function forms of the methods. `Dag.vertex(order)(value)` creates a singleton whose acyclicity is already known.
-
-Composition requires the **same comparator function object** on both operands, including empty graphs. Different functions throw a `TypeError`, even if they happen to implement equivalent comparisons. Reuse a named order or the partially applied constructor; do not recreate custom orders for each vertex. Left-operand representatives win when identities overlap.
-
-To have the type checker catch mixed comparison rules, brand the vertex type and define its order once, much as a Haskell newtype selects an `Ord` instance:
+Composition requires the **same comparator function object** on both operands, and throws a `TypeError` otherwise, even for equivalent comparisons. Reuse a named order or the partially applied constructor. To have the type checker catch mixed rules, brand the vertex type and define its order once, much as a Haskell newtype selects an `Ord` instance:
 
 ```ts
 import { Brand, Order } from 'effect'
@@ -98,54 +59,41 @@ user(Username('Ada')).connect(user(Username('ada'))) // one vertex, with a self-
 user(Username('Ada')).connect(DirectedGraph.vertex(Order.String)('b')) // type error
 ```
 
-The runtime check still covers different orders for the same unbranded type. A per-constructor type tag, like Haskell's `ST s`, could reject such mixing statically, but it would add a type parameter to every graph and prevent combining graphs built by separately created constructors that share an order.
+A per-constructor type tag, like Haskell's `ST s`, could reject all mixing statically. It was not adopted because it would add a type parameter to every graph and stop graphs from separate constructors that share an order from being combined.
 
-To explicitly reinterpret existing topology under another order:
+To reinterpret a graph under another order, which can merge vertices and create cycles, use `DirectedGraph.evaluate(DirectedGraph.toExpression(graph), anotherOrder)`. `DirectedGraph.equals(left, right, order)` compares exact topology under an explicitly chosen order.
 
-```ts
-const reinterpreted = DirectedGraph.evaluate(DirectedGraph.toExpression(graph), anotherOrder)
-```
+Graphs, returned arrays, edge tuples, expression nodes and cycle reports are immutable. Vertex payloads remain caller-owned, so their identity-relevant fields must stay stable; use IDs as vertices when application data is mutable.
 
-Reinterpretation can merge vertices and create cycles; it cannot recover previously merged values or original construction history.
+## DAGs
 
-Each fluent operation materializes an immutable graph. For large constructions, expression evaluation remains available: `DirectedGraph.evaluate(expression, order)` accumulates edges in one builder and avoids intermediate adjacency graphs. Pass its result to `Dag.make` if acyclicity is required. Chained `connect` adds all edges between its operands: `a.connect(b).connect(c)` includes a direct edge from a to c as well as a to b and b to c.
+`Dag.make(graph)` returns `Result<Dag<A>, CycleDetected<A>>`. A failure carries a closed cycle with its first vertex repeated at the end; a self-loop gives `[a, a]`. Topological order is deterministic, but unrelated vertices need not be in comparator order.
+
+- `Dag.induce` and `Dag.reverse` preserve acyclicity without revalidation.
+- `Dag.mapVertices` revalidates, because merging vertices can create cycles.
+- `Dag.mapVerticesEffect` runs the callback sequentially, then validates. Callback failures keep their error type, and effects already run are not rolled back.
+- There is no unchecked `Dag.overlay` or `Dag.connect`: compose `DirectedGraph`s and validate with `Dag.make`.
+
+## Performance notes
+
+Each fluent operation builds a new immutable graph. For large constructions, build an `Expr` and call `DirectedGraph.evaluate(expression, order)`, which accumulates edges once without intermediate graphs. Evaluation, folding and DAG validation are iterative, so deep expressions do not overflow the call stack. `reverse` and `induce` reuse the existing vertex order rather than re-sorting.
 
 ## Scope
 
-Undirected graphs, path enumeration and serialization are later work. The package preserves exact edges; it does not identify graphs merely because their reachability is the same.
+Undirected graphs, path enumeration, serialization and edge labels are later work. Graphs are compared by exact edges, not by reachability.
 
 ## Development
 
-Use the pnpm version recorded in `package.json`.
+Use the pnpm version recorded in `package.json`, and Effect as a peer dependency.
 
 ```sh
 pnpm install
-pnpm check
-pnpm build
+pnpm check   # typecheck, lint, tests, formatting, unused-dependency check
+pnpm build   # ESM and declarations into dist/
 ```
 
-`pnpm check` runs strict TypeScript checking, oxlint, Vitest and oxfmt's formatting check. `pnpm format` applies formatting. The build emits ESM JavaScript and declarations into `dist/`, excluding tests.
-
-Effect is a required peer dependency with a pinned development version. Version control uses Jujutsu with a colocated Git repository.
-
-### Tests
-
-The suite combines focused regression tests, exhaustive validation of all 512 directed relations on three vertices, compile-time opacity checks, and fast-check properties. Each property runs 200 generated cases with shrinking. Generated expressions are checked against an independent finite vertex/edge relation; generated cycle checks use a reachability oracle independent of the implementation's DFS. The interpretation, validation, `induce` and `reverse` properties also run under coarser identities (several labels per vertex) and a reversed order, where the model works on keys. Object-valued vertices check by reference that composition and transformations keep the first representative and call back once per vertex in comparator order.
-
-Relevant laws and scenarios are adapted from Haskell alga. These are conceptual adaptations, not a complete port: exact topological sequences, textual formatting and APIs absent from this package are not tested.
-
-Assertions accept any valid topological order or cycle witness, and either frozen views or defensive copies, so tests do not pin incidental implementation choices. Stable payloads and lawful comparators are caller preconditions and are not exercised. The generators' finite bounds (expression depth four, small label domains to force collisions, DAGs up to sixteen vertices) provide evidence, not a proof or a scaling benchmark. Separate 50,000-vertex left- and right-nested constructions check that folding, mapping, evaluation, DAG validation and expression round trips do not depend on the JS call stack.
-
-Run just the properties:
-
-```sh
-pnpm exec vitest run src/graph-properties.test.ts
-```
-
-Failures report a seed and shrink path. Replay the failing property using those values and its test name:
+The tests check generated graphs with fast-check against an independent set-based model, under several vertex identities, and adapt the relevant alga laws. Property failures print a seed and path; replay one with:
 
 ```sh
 FC_SEED=123 FC_PATH='0:1' pnpm exec vitest run src/graph-properties.test.ts -t 'test name'
 ```
-
-The seed and path above are placeholders; normal runs use fresh seeds.
