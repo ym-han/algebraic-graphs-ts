@@ -193,12 +193,12 @@ export function order<A>(graph: DirectedGraph<A>): Order.Order<A> {
   return GraphValue.state(graph).order
 }
 
-/** Vertices in comparator order; returned arrays and edge tuples are frozen. */
+/** Vertices in comparator order; the returned array is frozen. */
 export function vertexList<A>(graph: DirectedGraph<A>): readonly A[] {
   return GraphValue.state(graph).vertices
 }
 
-/** Edges in source-then-target comparator order. */
+/** Edges in source-then-target comparator order; the array and its tuples are frozen. */
 export function edgeList<A>(graph: DirectedGraph<A>): readonly (readonly [A, A])[] {
   return GraphValue.state(graph).edges
 }
@@ -330,7 +330,10 @@ function combine<A>(
   addConnections: boolean,
 ): DirectedGraph<A> {
   const compare = order(left)
-  // Function identity is checkable; equivalence of arbitrary comparators is not.
+  // Function identity is checkable; equivalence of arbitrary comparators is not. A per-constructor
+  // type tag (as in Haskell's ST) could reject mixing statically, but it would add a type
+  // parameter to every graph and forbid combining graphs from separately created constructors
+  // that share an order, so branded vertex types plus this check were preferred.
   if (compare !== order(right)) {
     throw new TypeError('Graph composition requires the same Order function on both operands')
   }

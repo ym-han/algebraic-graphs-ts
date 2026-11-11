@@ -162,6 +162,35 @@ describe('DAG validation', () => {
   })
 })
 
+// Evaluation, DFS validation and expression round trips must not depend on the JS call stack.
+describe('deep constructions', () => {
+  const size = 50_000
+  const values = Array.from({ length: size }, (_, index) => index)
+
+  it('evaluates, validates and round-trips a long path', () => {
+    const graph = Graph.evaluate(Expr.path(values), Order.Number)
+    expect(Graph.edgeList(graph)).toHaveLength(size - 1)
+    // A path has exactly one topological order.
+    expect(Dag.topologicalOrder(Result.getOrThrow(Dag.make(graph)))).toEqual(values)
+    const roundTrip = Graph.evaluate(Graph.toExpression(graph), Order.Number)
+    expect(Graph.equals(roundTrip, graph, Order.Number)).toBe(true)
+  })
+
+  it('evaluates right-nested syntax and reports a cycle through every vertex', () => {
+    let expression = Expr.edge(size - 1, 0)
+    for (let value = size - 2; value >= 0; value--) {
+      expression = Expr.overlay(Expr.edge(value, value + 1), Expr.connect(Expr.empty(), expression))
+    }
+    const graph = Graph.evaluate(expression, Order.Number)
+    const result = Dag.make(graph)
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      expect(result.failure.cycle).toHaveLength(size + 1)
+      expectCycle(graph, result.failure)
+    }
+  })
+})
+
 describe('Effect vertex mapping', () => {
   it('is lazy, sequential, repeatable and maps each semantic vertex once', async () => {
     const dag = makeDag(Expr.overlay(Expr.edge(3, 1), Expr.edge(3, 2)))

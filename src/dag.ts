@@ -90,7 +90,7 @@ export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
   return dag[state].graph
 }
 
-/** Deterministic reverse DFS finishing order; unrelated vertices need not be sorted. */
+/** A deterministic topological order; unrelated vertices need not be in comparator order. */
 export function topologicalOrder<A>(dag: Dag<A>): ReadonlyArray<A> {
   return dag[state].topological
 }

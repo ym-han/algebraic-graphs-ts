@@ -8,12 +8,13 @@ import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
 import * as Dag from './dag.js'
 
-const direct: Algebra.Algebra<number, Graph.DirectedGraph<number>> = {
-  empty: () => Graph.empty(Order.Number),
-  vertex: Graph.vertex(Order.Number),
+const directAlgebra = <A>(order: Order.Order<A>): Algebra.Algebra<A, Graph.DirectedGraph<A>> => ({
+  empty: () => Graph.empty(order),
+  vertex: Graph.vertex(order),
   overlay: (left, right) => left.overlay(right),
   connect: (left, right) => left.connect(right),
-}
+})
+const direct = directAlgebra(Order.Number)
 
 // Fresh random seeds by default; fast-check reports the shrunk case, seed and path.
 // Replay one test with FC_SEED=... FC_PATH=... pnpm exec vitest run src/graph-properties.test.ts -t 'test name'.
@@ -22,7 +23,8 @@ const runs = {
   ...(process.env.FC_SEED === undefined ? {} : { seed: Number(process.env.FC_SEED) }),
   ...(process.env.FC_PATH === undefined ? {} : { path: process.env.FC_PATH }),
 }
-const label = fc.integer({ min: -4, max: 4 })
+const labels = Array.from({ length: 9 }, (_, index) => index - 4)
+const label = fc.constantFrom(...labels)
 
 function expressions(depth: number): fc.Arbitrary<Expr.Expr<number>> {
   const leaf = fc.oneof(fc.constant(Expr.empty<number>()), label.map(Expr.vertex))
@@ -86,9 +88,67 @@ function meaning(
   }
   return visit(node, true)
 }
-const topology = (graph: Graph.DirectedGraph<number>) => ({
-  vertices: Graph.vertexList(graph),
-  edges: Graph.edgeList(graph),
+// Vertex occurrences in left-to-right syntax order, which decides representatives.
+function occurrences<A>(node: Expr.Expr<A>): A[] {
+  switch (node._tag) {
+    case 'Empty':
+      return []
+    case 'Vertex':
+      return [node.value]
+    case 'Overlay':
+      return [...occurrences(node.left), ...occurrences(node.right)]
+    case 'Connect':
+      return [...occurrences(node.from), ...occurrences(node.to)]
+  }
+}
+
+// The model's representative for each key: the first value in encounter order.
+function representatives<A, K>(values: Iterable<A>, key: (value: A) => K): Map<K, A> {
+  const first = new Map<K, A>()
+  for (const value of values) if (!first.has(key(value))) first.set(key(value), value)
+  return first
+}
+
+// Each occurrence is a distinct object, so representatives are checked by reference;
+// `occurrence` only makes shrunk counterexamples readable.
+type Tagged = { id: number; occurrence: number }
+const byId = Order.mapInput(Order.Number, (value: { id: number }) => value.id)
+
+function expectRepresentatives(values: Iterable<Tagged>, first: Map<number, Tagged>) {
+  for (const value of values) expect(value).toBe(first.get(value.id))
+}
+
+// A merged target vertex is the image of the first source vertex in comparator order.
+function expectFirstSources(
+  targets: Iterable<{ id: number; source: Tagged }>,
+  sources: readonly Tagged[],
+  f: (id: number) => number,
+) {
+  const first = representatives(sources, ({ id }) => f(id))
+  for (const target of targets) expect(target.source).toBe(first.get(target.id))
+}
+
+// Run an operation with a recording callback that must see each vertex once, in comparator order.
+function expectCallsInOrder<B, R>(
+  vertices: readonly Tagged[],
+  callback: (value: Tagged) => B,
+  run: (callback: (value: Tagged) => B) => R,
+): R {
+  const calls: Tagged[] = []
+  const result = run((value) => {
+    calls.push(value)
+    return callback(value)
+  })
+  expect(calls).toHaveLength(vertices.length)
+  calls.forEach((value, index) => expect(value).toBe(vertices[index]))
+  return result
+}
+
+// Under a keyed identity, the model works on keys: labels with equal keys denote one vertex.
+const identity = (value: number) => value
+const topology = (graph: Graph.DirectedGraph<number>, key = identity) => ({
+  vertices: Graph.vertexList(graph).map(key),
+  edges: Graph.edgeList(graph).map(([source, target]) => [key(source), key(target)]),
 })
 const evaluate = (node: Expr.Expr<number>) => Graph.evaluate(node, Order.Number)
 const mappedRelation = (graph: Relation, f: (value: number) => number) =>
@@ -133,24 +193,25 @@ function isAcyclic(graph: Relation): boolean {
 function expectDagResult(
   result: Result.Result<Dag.Dag<number>, Dag.CycleDetected<number>>,
   expected: Relation,
+  key = identity,
 ) {
   expect(Result.isSuccess(result)).toBe(isAcyclic(expected))
   if (Result.isSuccess(result)) {
-    expect(topology(Dag.toDirected(result.success))).toEqual(expected)
-    const order = Dag.topologicalOrder(result.success)
+    expect(topology(Dag.toDirected(result.success), key)).toEqual(expected)
+    const order = Dag.topologicalOrder(result.success).map(key)
     expect([...order].sort((a, b) => a - b)).toEqual(expected.vertices)
     for (const [source, target] of expected.edges) {
       expect(order.indexOf(source)).toBeLessThan(order.indexOf(target))
     }
-    expect(Dag.sources(result.success)).toEqual(
+    expect(Dag.sources(result.success).map(key)).toEqual(
       expected.vertices.filter((value) => !expected.edges.some(([, target]) => target === value)),
     )
-    expect(Dag.sinks(result.success)).toEqual(
+    expect(Dag.sinks(result.success).map(key)).toEqual(
       expected.vertices.filter((value) => !expected.edges.some(([source]) => source === value)),
     )
   } else {
     expect(result.failure._tag).toBe('CycleDetected')
-    const cycle = result.failure.cycle
+    const cycle = result.failure.cycle.map(key)
     expect(cycle.length).toBeGreaterThanOrEqual(2)
     expect(cycle[0]).toBe(cycle[cycle.length - 1])
     for (let index = 1; index < cycle.length; index++) {
@@ -366,6 +427,111 @@ describe('generated algebraic graph semantics', () => {
       runs,
     )
   })
+
+  it('keeps first representatives and calls back once per vertex in comparator order', () => {
+    fc.assert(
+      fc.property(expression, fc.func(fc.boolean()), fc.func(label), (node, keep, f) => {
+        let occurrence = 0
+        const tagged = Expr.map(node, (id): Tagged => ({ id, occurrence: occurrence++ }))
+        const first = representatives(occurrences(tagged), ({ id }) => id)
+        const graph = Graph.evaluate(tagged, byId)
+        const vertices = Graph.vertexList(graph)
+        expectRepresentatives(vertices, first)
+        // Fluent composition retains left-operand representatives, matching evaluation.
+        expectRepresentatives(
+          Graph.vertexList(Expr.fold(tagged, directAlgebra<Tagged>(byId))),
+          first,
+        )
+        const induced = expectCallsInOrder(
+          vertices,
+          ({ id }) => keep(id),
+          (callback) => Graph.induce(graph, callback),
+        )
+        for (const derived of [induced, Graph.reverse(graph)]) {
+          expectRepresentatives(
+            [...Graph.vertexList(derived), ...Graph.edgeList(derived).flat()],
+            first,
+          )
+        }
+        const mapped = expectCallsInOrder(
+          vertices,
+          (source) => ({ id: f(source.id), source }),
+          (callback) => Graph.mapVertices(graph, callback, byId),
+        )
+        expectFirstSources(Graph.vertexList(mapped), vertices, f)
+      }),
+      runs,
+    )
+  })
+})
+
+// Properties above use numeric identity; these rerun interpretation and validation under
+// coarser identities (several labels per vertex) and a reversed vertex order.
+describe.each([
+  { name: 'residues mod 3', key: (value: number) => ((value % 3) + 3) % 3 },
+  { name: 'absolute values', key: Math.abs },
+  // Subtracting from 4 reverses the order without producing -0, which the Set-based model would lose.
+  { name: 'descending order', key: (value: number) => 4 - value },
+])('generated graphs whose identity is $name', ({ key }) => {
+  const order = Order.mapInput(Order.Number, key)
+
+  it('evaluate and fluent composition match the keyed relation and retain first occurrences', () => {
+    fc.assert(
+      fc.property(expression, (node) => {
+        const expected = mappedRelation(meaning(node), key)
+        const first = representatives(occurrences(node), key)
+        const evaluated = Graph.evaluate(node, order)
+        for (const graph of [evaluated, Expr.fold(node, directAlgebra(order))]) {
+          expect(topology(graph, key)).toEqual(expected)
+          for (const value of Graph.vertexList(graph)) expect(value).toBe(first.get(key(value)))
+          // Any label with the right key reaches the vertex, not only its representative.
+          for (const query of labels) {
+            expect(Graph.hasVertex(graph, query)).toBe(expected.vertices.includes(key(query)))
+            expect(Graph.successors(graph, query).map(key)).toEqual(
+              expected.edges
+                .filter(([source]) => source === key(query))
+                .map(([, target]) => target),
+            )
+            expect(Graph.predecessors(graph, query).map(key)).toEqual(
+              expected.edges
+                .filter(([, target]) => target === key(query))
+                .map(([source]) => source),
+            )
+          }
+        }
+        expectDagResult(Dag.make(evaluated), expected, key)
+      }),
+      runs,
+    )
+  })
+
+  it('induces and reverses against the keyed relation', () => {
+    fc.assert(
+      fc.property(expression, fc.func(fc.boolean()), (node, keep) => {
+        const expected = mappedRelation(meaning(node), key)
+        const graph = Graph.evaluate(node, order)
+        // The predicate sees representatives, so the model decides by the first occurrence.
+        const kept = new Set(
+          [...representatives(occurrences(node), key)]
+            .filter(([, value]) => keep(value))
+            .map(([keyValue]) => keyValue),
+        )
+        expect(topology(Graph.induce(graph, keep), key)).toEqual(
+          relation(
+            expected.vertices.filter((value) => kept.has(value)),
+            expected.edges.filter(([a, b]) => kept.has(a) && kept.has(b)),
+          ),
+        )
+        expect(topology(Graph.reverse(graph), key)).toEqual(
+          relation(
+            expected.vertices,
+            expected.edges.map(([a, b]) => [b, a]),
+          ),
+        )
+      }),
+      runs,
+    )
+  })
 })
 
 describe('generated DAG validation and transformations', () => {
@@ -432,6 +598,52 @@ describe('generated DAG validation and transformations', () => {
         const result = await Effect.runPromise(Effect.result(program))
         expect(seen).toEqual(expected.vertices)
         expectDagResult(result, mappedRelation(expected, f))
+      }),
+      runs,
+    )
+  })
+  it('keeps first representatives and calls back once per vertex in comparator order', () => {
+    fc.assert(
+      fc.property(acyclicRelation, fc.func(fc.boolean()), fc.func(label), (expected, keep, f) => {
+        let occurrence = 0
+        const tag = (id: number): Tagged => ({ id, occurrence: occurrence++ })
+        // Two explicit objects per vertex and fresh edge endpoints: the first explicit one wins.
+        const explicit = expected.vertices.flatMap((id) => [tag(id), tag(id)])
+        const first = representatives(explicit, ({ id }) => id)
+        const graph = Graph.fromVerticesAndEdges(
+          explicit,
+          expected.edges.map(([source, target]) => [tag(source), tag(target)] as const),
+          byId,
+        )
+        const dag = Result.getOrThrow(Dag.make(graph))
+        const vertices = Graph.vertexList(graph)
+        const induced = expectCallsInOrder(
+          vertices,
+          ({ id }) => keep(id),
+          (callback) => Dag.induce(dag, callback),
+        )
+        for (const derived of [dag, induced, Dag.reverse(dag)]) {
+          const directed = Dag.toDirected(derived)
+          expectRepresentatives(
+            [
+              ...Graph.vertexList(directed),
+              ...Graph.edgeList(directed).flat(),
+              ...Dag.topologicalOrder(derived),
+            ],
+            first,
+          )
+        }
+        const mapped = expectCallsInOrder(
+          vertices,
+          (source) => ({ id: f(source.id), source }),
+          (callback) => Dag.mapVertices(dag, callback, byId),
+        )
+        // Merging can create a cycle; its witness holds representatives too.
+        expectFirstSources(
+          Result.isSuccess(mapped) ? Dag.topologicalOrder(mapped.success) : mapped.failure.cycle,
+          vertices,
+          f,
+        )
       }),
       runs,
     )

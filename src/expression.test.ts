@@ -80,6 +80,38 @@ describe('expression interpretation', () => {
       }),
     ).toBe(20_000)
   })
+
+  it('maps and substitutes deep right-nested overlays and connections', () => {
+    // Connecting to an empty operand nests a Connect node without adding quadratic edges.
+    const size = 50_000
+    let expression = Expr.empty<number>()
+    for (let value = 0; value < size; value++) {
+      expression =
+        value % 2 === 0
+          ? Expr.overlay(Expr.vertex(value), expression)
+          : Expr.connect(Expr.empty(), Expr.overlay(Expr.vertex(value), expression))
+    }
+    const sum = {
+      empty: () => 0,
+      vertex: (value: number) => value,
+      overlay: (left: number, right: number) => left + right,
+      connect: (left: number, right: number) => left + right,
+    }
+    const total = ((size - 1) * size) / 2
+    expect(Expr.fold(expression, sum)).toBe(total)
+    expect(
+      Expr.fold(
+        Expr.map(expression, (value) => value * 2),
+        sum,
+      ),
+    ).toBe(2 * total)
+    expect(
+      Expr.fold(
+        Expr.flatMap(expression, (value) => Expr.overlay(Expr.vertex(value), Expr.vertex(1))),
+        sum,
+      ),
+    ).toBe(total + size)
+  })
 })
 
 function checkNominalExpressions() {

@@ -44,7 +44,7 @@ Subpath imports are also available: `algebraic-graphs-ts/expression`, `/algebra`
 
 ## Identity and ownership
 
-Pass an Effect `Order.Order<A>` when evaluating an expression or constructing topology. Two values denote the same vertex exactly when the order returns zero. Vertices and neighbor lists are sorted by that order; duplicate vertices and edges are collapsed. The first encountered equivalent value is retained as the representative.
+Pass an Effect `Order.Order<A>` when evaluating an expression or constructing topology. The order must be a lawful total order: consistent and transitive. Two values denote the same vertex exactly when the order returns zero. Vertices and neighbor lists are sorted by that order; duplicate vertices and edges are collapsed. The first encountered equivalent value is retained as the representative.
 
 For expressions, encounter order is left-to-right occurrence order. For `fromVerticesAndEdges`, explicit vertices precede edge endpoints. Transformations visit the source vertex list in comparator order. `DirectedGraph.equals(left, right, order)` compares exact topology after interpreting both operands under the explicitly chosen order.
 
@@ -98,7 +98,7 @@ user(Username('Ada')).connect(user(Username('ada'))) // one vertex, with a self-
 user(Username('Ada')).connect(DirectedGraph.vertex(Order.String)('b')) // type error
 ```
 
-The runtime check still covers different orders for the same unbranded type.
+The runtime check still covers different orders for the same unbranded type. A per-constructor type tag, like Haskell's `ST s`, could reject such mixing statically, but it would add a type parameter to every graph and prevent combining graphs built by separately created constructors that share an order.
 
 To explicitly reinterpret existing topology under another order:
 
@@ -130,11 +130,11 @@ Effect is a required peer dependency with a pinned development version. Version 
 
 ### Tests
 
-The suite combines focused regression tests, exhaustive validation of all 512 directed relations on three vertices, compile-time opacity checks, and fast-check properties. Each property runs 200 generated cases with shrinking. Generated expressions are checked against an independent finite vertex/edge relation; generated cycle checks use a reachability oracle independent of the implementation's DFS.
+The suite combines focused regression tests, exhaustive validation of all 512 directed relations on three vertices, compile-time opacity checks, and fast-check properties. Each property runs 200 generated cases with shrinking. Generated expressions are checked against an independent finite vertex/edge relation; generated cycle checks use a reachability oracle independent of the implementation's DFS. The interpretation, validation, `induce` and `reverse` properties also run under coarser identities (several labels per vertex) and a reversed order, where the model works on keys. Object-valued vertices check by reference that composition and transformations keep the first representative and call back once per vertex in comparator order.
 
 Relevant laws and scenarios are adapted from Haskell alga. These are conceptual adaptations, not a complete port: exact topological sequences, textual formatting and APIs absent from this package are not tested.
 
-Assertions accept any valid topological order or cycle witness, and either frozen views or defensive copies, so tests do not pin incidental implementation choices. Stable payloads and lawful comparators are caller preconditions and are not exercised. The generators' finite bounds (expression depth four, small label domains to force collisions, DAGs up to sixteen vertices) provide evidence, not a proof or a scaling benchmark.
+Assertions accept any valid topological order or cycle witness, and either frozen views or defensive copies, so tests do not pin incidental implementation choices. Stable payloads and lawful comparators are caller preconditions and are not exercised. The generators' finite bounds (expression depth four, small label domains to force collisions, DAGs up to sixteen vertices) provide evidence, not a proof or a scaling benchmark. Separate 50,000-vertex left- and right-nested constructions check that folding, mapping, evaluation, DAG validation and expression round trips do not depend on the JS call stack.
 
 Run just the properties:
 
