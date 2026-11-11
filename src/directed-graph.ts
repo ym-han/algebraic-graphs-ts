@@ -4,90 +4,19 @@ import { match } from 'ts-pattern'
 import * as Expression from './expression.js'
 import { assertNever } from './internal/assert-never.js'
 import { indexOf } from './internal/ordered.js'
+import {
+  combine,
+  fromIndexedEdges,
+  fromOutgoing,
+  fromPositions,
+  induced,
+  normalize,
+  stateOf,
+  withMappedVertices,
+  type DirectedGraph,
+} from './internal/topology.js'
 
-declare const DirectedGraphTypeId: unique symbol
-
-/** Payloads and their comparison behavior must remain stable for this value's lifetime. */
-export interface DirectedGraph<A> {
-  readonly [DirectedGraphTypeId]: (value: A) => A
-  /** Union topology. Both graphs must carry the same comparator function. */
-  overlay(other: DirectedGraph<A>): DirectedGraph<A>
-  /** Add every left-to-right edge. Both graphs must carry the same comparator function. */
-  connect(other: DirectedGraph<A>): DirectedGraph<A>
-}
-
-interface State<A> {
-  readonly order: Order.Order<A>
-  readonly vertices: readonly A[]
-  readonly edges: readonly (readonly [A, A])[]
-  readonly successors: readonly (readonly A[])[]
-  readonly predecessors: readonly (readonly A[])[]
-}
-
-class GraphValue<A> implements DirectedGraph<A> {
-  declare readonly [DirectedGraphTypeId]: (value: A) => A
-  readonly #state: State<A>
-
-  constructor(state: State<A>) {
-    this.#state = state
-    Object.freeze(this)
-  }
-
-  overlay(other: DirectedGraph<A>): DirectedGraph<A> {
-    return overlay(this, other)
-  }
-
-  connect(other: DirectedGraph<A>): DirectedGraph<A> {
-    return connect(this, other)
-  }
-
-  static state<A>(graph: DirectedGraph<A>): State<A> {
-    return (graph as GraphValue<A>).#state
-  }
-}
-
-function normalize<A>(values: A[], compare: Order.Order<A>): A[] {
-  // Stable sorting retains the first encountered representative of each identity.
-  // Wrap values so native sort does not special-case undefined vertices.
-  const sorted = values
-    .map((value) => ({ value }))
-    .sort((left, right) => compare(left.value, right.value))
-  const unique: A[] = []
-  for (const { value } of sorted) {
-    if (unique.length === 0 || compare(unique[unique.length - 1]!, value) !== 0) {
-      unique.push(value)
-    }
-  }
-  return unique
-}
-
-function finish<A>(
-  vertices: A[],
-  outgoing: Set<number>[],
-  compare: Order.Order<A>,
-): DirectedGraph<A> {
-  const successors: A[][] = vertices.map(() => [])
-  const predecessors: A[][] = vertices.map(() => [])
-  const edges: (readonly [A, A])[] = []
-  for (let source = 0; source < vertices.length; source++) {
-    for (const target of [...outgoing[source]!].sort(
-      (leftIndex, rightIndex) => leftIndex - rightIndex,
-    )) {
-      successors[source]!.push(vertices[target]!)
-      predecessors[target]!.push(vertices[source]!)
-      edges.push(Object.freeze([vertices[source]!, vertices[target]!] as const))
-    }
-  }
-  return new GraphValue(
-    Object.freeze({
-      order: compare,
-      vertices: Object.freeze(vertices),
-      edges: Object.freeze(edges),
-      successors: Object.freeze(successors.map((values) => Object.freeze(values))),
-      predecessors: Object.freeze(predecessors.map((values) => Object.freeze(values))),
-    }),
-  )
-}
+export type { DirectedGraph } from './internal/topology.js'
 
 /** Includes every edge endpoint. Explicit vertices precede endpoints for representative selection. */
 export function fromVerticesAndEdges<A>(
@@ -96,17 +25,12 @@ export function fromVerticesAndEdges<A>(
   compare: Order.Order<A>,
 ): DirectedGraph<A> {
   const values = [...vertices]
-  const pairs: (readonly [A, A])[] = []
+  const pairs: (readonly [number, number])[] = []
   for (const [source, target] of edges) {
+    pairs.push([values.length, values.length + 1])
     values.push(source, target)
-    pairs.push([source, target])
   }
-  const unique = normalize(values, compare)
-  const outgoing = unique.map(() => new Set<number>())
-  for (const [source, target] of pairs) {
-    outgoing[indexOf(unique, source, compare)]!.add(indexOf(unique, target, compare))
-  }
-  return finish(unique, outgoing, compare)
+  return fromIndexedEdges(values, pairs, compare)
 }
 
 /**
@@ -137,8 +61,10 @@ export function evaluate<A>(
         return assertNever(node)
     }
   }
-  const vertices = normalize(values, compare)
+  const { vertices, positions } = normalize(values, compare)
   const outgoing = vertices.map(() => new Set<number>())
+  // Both passes visit vertex leaves left to right, so the k-th leaf here is `values[k]`.
+  let leaf = 0
   const frames: { node: Expression.Expr<A>; visited: boolean }[] = [
     { node: expression, visited: false },
   ]
@@ -150,7 +76,7 @@ export function evaluate<A>(
         sets.push(new Set())
         break
       case 'Vertex':
-        sets.push(new Set([indexOf(vertices, node.value, compare)]))
+        sets.push(new Set([positions[leaf++]!]))
         break
       case 'Overlay':
       case 'Connect': {
@@ -186,25 +112,25 @@ export function evaluate<A>(
         return assertNever(node)
     }
   }
-  return finish(vertices, outgoing, compare)
+  return fromOutgoing(compare, vertices, outgoing)
 }
 
 export function order<A>(graph: DirectedGraph<A>): Order.Order<A> {
-  return GraphValue.state(graph).order
+  return stateOf(graph).order
 }
 
 /** Vertices in comparator order; the returned array is frozen. */
 export function vertexList<A>(graph: DirectedGraph<A>): readonly A[] {
-  return GraphValue.state(graph).vertices
+  return stateOf(graph).vertices
 }
 
 /** Edges in source-then-target comparator order; the array and its tuples are frozen. */
 export function edgeList<A>(graph: DirectedGraph<A>): readonly (readonly [A, A])[] {
-  return GraphValue.state(graph).edges
+  return stateOf(graph).edges
 }
 
 export function hasVertex<A>(graph: DirectedGraph<A>, value: A): boolean {
-  const state = GraphValue.state(graph)
+  const state = stateOf(graph)
   return indexOf(state.vertices, value, state.order) >= 0
 }
 
@@ -216,25 +142,25 @@ const noNeighbors: readonly never[] = Object.freeze([])
 
 /** Missing vertices have no neighbors. */
 export function successors<A>(graph: DirectedGraph<A>, value: A): readonly A[] {
-  const state = GraphValue.state(graph)
+  const state = stateOf(graph)
   const index = indexOf(state.vertices, value, state.order)
-  return index < 0 ? noNeighbors : state.successors[index]!
+  return index < 0 ? noNeighbors : state.successorValues[index]!
 }
 
 /** Missing vertices have no neighbors. */
 export function predecessors<A>(graph: DirectedGraph<A>, value: A): readonly A[] {
-  const state = GraphValue.state(graph)
+  const state = stateOf(graph)
   const index = indexOf(state.vertices, value, state.order)
-  return index < 0 ? noNeighbors : state.predecessors[index]!
+  return index < 0 ? noNeighbors : state.predecessorValues[index]!
 }
 
 export function sources<A>(graph: DirectedGraph<A>): readonly A[] {
-  const state = GraphValue.state(graph)
+  const state = stateOf(graph)
   return Object.freeze(state.vertices.filter((_, index) => state.predecessors[index]!.length === 0))
 }
 
 export function sinks<A>(graph: DirectedGraph<A>): readonly A[] {
-  const state = GraphValue.state(graph)
+  const state = stateOf(graph)
   return Object.freeze(state.vertices.filter((_, index) => state.successors[index]!.length === 0))
 }
 
@@ -243,25 +169,16 @@ export function induce<A>(
   graph: DirectedGraph<A>,
   predicate: (value: A) => boolean,
 ): DirectedGraph<A> {
-  const state = GraphValue.state(graph)
-  const keep = state.vertices.map((value) => predicate(value))
-  return fromVerticesAndEdges(
-    state.vertices.filter((_, index) => keep[index]),
-    state.edges.filter(
-      ([source, target]) =>
-        keep[indexOf(state.vertices, source, state.order)] &&
-        keep[indexOf(state.vertices, target, state.order)],
-    ),
-    state.order,
-  )
+  const state = stateOf(graph)
+  return induced(
+    state,
+    state.vertices.map((value) => predicate(value)),
+  ).graph
 }
 
 export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
-  return fromVerticesAndEdges(
-    vertexList(graph),
-    edgeList(graph).map(([source, target]) => [target, source] as const),
-    order(graph),
-  )
+  const state = stateOf(graph)
+  return fromPositions(state.order, state.vertices, state.predecessors)
 }
 
 /** Calls the callback once per semantic vertex; target identity may merge vertices and create cycles. */
@@ -270,17 +187,10 @@ export function mapVertices<A, B>(
   mapVertex: (value: A) => B,
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
-  const state = GraphValue.state(graph)
-  const mapped = state.vertices.map((value) => mapVertex(value))
-  return fromVerticesAndEdges(
-    mapped,
-    state.edges.map(
-      ([source, target]) =>
-        [
-          mapped[indexOf(state.vertices, source, state.order)]!,
-          mapped[indexOf(state.vertices, target, state.order)]!,
-        ] as const,
-    ),
+  const state = stateOf(graph)
+  return withMappedVertices(
+    state,
+    state.vertices.map((value) => mapVertex(value)),
     targetOrder,
   )
 }
@@ -301,11 +211,11 @@ export function toExpression<A>(graph: DirectedGraph<A>): Expression.Expr<A> {
 
 /** Choose vertex identity once, then reuse the returned singleton constructor. */
 export function vertex<A>(compare: Order.Order<A>): (value: A) => DirectedGraph<A> {
-  return (value) => fromVerticesAndEdges([value], [], compare)
+  return (value) => fromPositions(compare, [value], [[]])
 }
 
 export function empty<A>(compare: Order.Order<A>): DirectedGraph<A> {
-  return fromVerticesAndEdges([], [], compare)
+  return fromPositions(compare, [], [])
 }
 
 /**
@@ -324,50 +234,23 @@ export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): Dir
   return combine(left, right, true)
 }
 
-function combine<A>(
-  left: DirectedGraph<A>,
-  right: DirectedGraph<A>,
-  addConnections: boolean,
-): DirectedGraph<A> {
-  const compare = order(left)
-  // Function identity is checkable; equivalence of arbitrary comparators is not. A per-constructor
-  // type tag (as in Haskell's ST) could reject mixing statically, but it would add a type
-  // parameter to every graph and forbid combining graphs from separately created constructors
-  // that share an order, so branded vertex types plus this check were preferred.
-  if (compare !== order(right)) {
-    throw new TypeError('Graph composition requires the same Order function on both operands')
-  }
-  function* edges(): Generator<readonly [A, A]> {
-    yield* edgeList(left)
-    yield* edgeList(right)
-    if (addConnections) {
-      for (const source of vertexList(left)) {
-        for (const target of vertexList(right)) yield [source, target]
-      }
-    }
-  }
-  return fromVerticesAndEdges([...vertexList(left), ...vertexList(right)], edges(), compare)
-}
-
 /** Compares exact topology after interpreting both operands under the explicit order. */
 export function equals<A>(
   left: DirectedGraph<A>,
   right: DirectedGraph<A>,
   compare: Order.Order<A>,
 ): boolean {
-  const normalizedLeft = fromVerticesAndEdges(vertexList(left), edgeList(left), compare)
-  const normalizedRight = fromVerticesAndEdges(vertexList(right), edgeList(right), compare)
-  const leftVertices = vertexList(normalizedLeft)
-  const rightVertices = vertexList(normalizedRight)
-  const leftEdges = edgeList(normalizedLeft)
-  const rightEdges = edgeList(normalizedRight)
+  const normalizedLeft = stateOf(mapVertices(left, (value) => value, compare))
+  const normalizedRight = stateOf(mapVertices(right, (value) => value, compare))
+  // With aligned vertex lists, equal successor positions mean equal edges.
   return (
-    leftVertices.length === rightVertices.length &&
-    leftEdges.length === rightEdges.length &&
-    leftVertices.every((value, index) => compare(value, rightVertices[index]!) === 0) &&
-    leftEdges.every(([source, target], index) => {
-      const other = rightEdges[index]!
-      return compare(source, other[0]) === 0 && compare(target, other[1]) === 0
+    normalizedLeft.vertices.length === normalizedRight.vertices.length &&
+    normalizedLeft.vertices.every(
+      (value, index) => compare(value, normalizedRight.vertices[index]!) === 0,
+    ) &&
+    normalizedLeft.successors.every((targets, index) => {
+      const other = normalizedRight.successors[index]!
+      return targets.length === other.length && targets.every((target, at) => target === other[at])
     })
   )
 }

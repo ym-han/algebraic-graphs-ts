@@ -1,7 +1,7 @@
 /** Validated acyclic topology. Arbitrary vertex identification must be checked again. */
 import { Effect, Result, type Order } from 'effect'
 import * as Directed from './directed-graph.js'
-import { indexOf } from './internal/ordered.js'
+import { induced, stateOf, withMappedVertices } from './internal/topology.js'
 
 const state: unique symbol = Symbol('Dag')
 
@@ -9,6 +9,8 @@ const state: unique symbol = Symbol('Dag')
 export interface Dag<A> {
   readonly [state]: {
     readonly graph: Directed.DirectedGraph<A>
+    /** Vertex positions, kept so transformations can reuse the order without lookups. */
+    readonly positions: ReadonlyArray<number>
     readonly topological: ReadonlyArray<A>
   }
 }
@@ -16,31 +18,33 @@ export interface Dag<A> {
 export interface CycleDetected<A> {
   readonly _tag: 'CycleDetected'
   /** A closed directed walk, including its repeated endpoint. */
-  readonly cycle: readonly [A, A, ...A[]]
+  readonly cycle: readonly [A, ...A[], A]
 }
 
-function validated<A>(graph: Directed.DirectedGraph<A>, topological: ReadonlyArray<A>): Dag<A> {
+/** Trusts that `positions` is a topological order of `graph`'s vertex positions. */
+function validated<A>(graph: Directed.DirectedGraph<A>, positions: ReadonlyArray<number>): Dag<A> {
+  const vertices = Directed.vertexList(graph)
   return Object.freeze({
-    [state]: Object.freeze({ graph, topological: Object.freeze([...topological]) }),
+    [state]: Object.freeze({
+      graph,
+      positions: Object.freeze([...positions]),
+      topological: Object.freeze(positions.map((position) => vertices[position]!)),
+    }),
   })
 }
 
 /** Validate using iterative DFS; failures carry actual cycle edges, not leftover vertices. */
 export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>, CycleDetected<A>> {
-  const vertices = Directed.vertexList(graph)
-  const compare = Directed.order(graph)
-  const successors = vertices.map((value) =>
-    Directed.successors(graph, value).map((next) => indexOf(vertices, next, compare)),
-  )
+  const { vertices, successors } = stateOf(graph)
   const colors = new Uint8Array(vertices.length)
-  const positions = new Int32Array(vertices.length).fill(-1)
-  const finished: A[] = []
+  const stackIndex = new Int32Array(vertices.length).fill(-1)
+  const finished: number[] = []
   const stack: { vertex: number; next: number }[] = []
 
   for (let root = 0; root < vertices.length; root++) {
     if (colors[root] !== 0) continue
     colors[root] = 1
-    positions[root] = 0
+    stackIndex[root] = 0
     stack.push({ vertex: root, next: 0 })
 
     while (stack.length > 0) {
@@ -48,26 +52,25 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
       const neighbors = successors[frame.vertex]!
       if (frame.next === neighbors.length) {
         colors[frame.vertex] = 2
-        positions[frame.vertex] = -1
-        finished.push(vertices[frame.vertex]!)
+        stackIndex[frame.vertex] = -1
+        finished.push(frame.vertex)
         stack.pop()
         continue
       }
 
       const next = neighbors[frame.next++]!
       if (colors[next] === 1) {
-        const cycle = stack.slice(positions[next]!).map(({ vertex }) => vertices[vertex]!)
-        cycle.push(vertices[next]!)
+        // The stack from `next` upwards is a path back to it; closing it gives the cycle.
+        const start = vertices[next]!
+        const path = stack.slice(stackIndex[next]! + 1).map(({ vertex }) => vertices[vertex]!)
+        const cycle: readonly [A, ...A[], A] = [start, ...path, start]
         return Result.fail(
-          Object.freeze({
-            _tag: 'CycleDetected' as const,
-            cycle: Object.freeze(cycle) as readonly [A, A, ...A[]],
-          }),
+          Object.freeze({ _tag: 'CycleDetected' as const, cycle: Object.freeze(cycle) }),
         )
       }
       if (colors[next] === 0) {
         colors[next] = 1
-        positions[next] = stack.length
+        stackIndex[next] = stack.length
         stack.push({ vertex: next, next: 0 })
       }
     }
@@ -77,12 +80,12 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
 }
 
 export function empty<A>(order: Order.Order<A>): Dag<A> {
-  return validated(Directed.fromVerticesAndEdges([], [], order), [])
+  return validated(Directed.empty(order), [])
 }
 
 export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
   const singleton = Directed.vertex(order)
-  return (value) => validated(singleton(value), [value])
+  return (value) => validated(singleton(value), [0])
 }
 
 /** Share the immutable topology without weakening the original value. */
@@ -105,15 +108,19 @@ export function sinks<A>(dag: Dag<A>): ReadonlyArray<A> {
 
 /** Call the predicate once per vertex. Deletion preserves the existing acyclicity proof. */
 export function induce<A>(dag: Dag<A>, predicate: (value: A) => boolean): Dag<A> {
-  const graph = Directed.induce(toDirected(dag), predicate)
+  const source = stateOf(toDirected(dag))
+  const keep = source.vertices.map((value) => predicate(value))
+  const { graph, renumbered } = induced(source, keep)
   return validated(
     graph,
-    topologicalOrder(dag).filter((value) => Directed.hasVertex(graph, value)),
+    dag[state].positions
+      .filter((position) => keep[position])
+      .map((position) => renumbered[position]!),
   )
 }
 
 export function reverse<A>(dag: Dag<A>): Dag<A> {
-  return validated(Directed.reverse(toDirected(dag)), [...topologicalOrder(dag)].reverse())
+  return validated(Directed.reverse(toDirected(dag)), [...dag[state].positions].reverse())
 }
 
 /** Identification can introduce cycles, including cycles longer than a self-loop. */
@@ -134,13 +141,10 @@ export function mapVerticesEffect<A, B, E, R>(
   mapVertex: (value: A) => Effect.Effect<B, E, R>,
   targetOrder: Order.Order<B>,
 ): Effect.Effect<Dag<B>, E | CycleDetected<B>, R> {
-  const vertices = Directed.vertexList(toDirected(dag))
-  const compare = Directed.order(toDirected(dag))
+  const source = stateOf(toDirected(dag))
+  // Results line up with vertex positions, so no lookup is needed to place them.
   return Effect.flatMap(
-    Effect.forEach(vertices, (value) => mapVertex(value)),
-    (mapped) =>
-      Effect.fromResult(
-        mapVertices<A, B>(dag, (value) => mapped[indexOf(vertices, value, compare)]!, targetOrder),
-      ),
+    Effect.forEach(source.vertices, (value) => mapVertex(value)),
+    (mapped) => Effect.fromResult(make(withMappedVertices(source, mapped, targetOrder))),
   )
 }
