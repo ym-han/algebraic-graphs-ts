@@ -1,6 +1,5 @@
 /** Immutable directed topology. Comparator equality is vertex identity. */
 import type { Order } from 'effect'
-import { match } from 'ts-pattern'
 import * as Expression from './expression.js'
 import { assertNever } from './internal/assert-never.js'
 import { indexOf } from './internal/ordered.js'
@@ -18,6 +17,47 @@ import {
 
 export type { DirectedGraph } from './internal/topology.js'
 
+// #######################################
+// CONSTRUCTORS
+// #######################################
+
+// ##############################
+// Primitives
+// ##############################
+
+/** Choose vertex identity once, then reuse the returned singleton constructor. */
+export function vertex<A>(compare: Order.Order<A>): (value: A) => DirectedGraph<A> {
+  return (value) => fromPositions(compare, [value], [[]])
+}
+
+export function empty<A>(compare: Order.Order<A>): DirectedGraph<A> {
+  return fromPositions(compare, [], [])
+}
+
+// ##############################
+// Composition
+// ##############################
+
+/**
+ * Union both graphs, retaining left representatives when identities overlap.
+ * Throws TypeError if the operands carry different comparator function objects.
+ */
+export function overlay<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
+  return combine(left, right, false)
+}
+
+/**
+ * Union both graphs and add every edge from a left vertex to a right vertex.
+ * Throws TypeError if the operands carry different comparator function objects.
+ */
+export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
+  return combine(left, right, true)
+}
+
+// ##############################
+// From vertex and edge lists
+// ##############################
+
 /** Includes every edge endpoint. Explicit vertices precede endpoints for representative selection. */
 export function fromVerticesAndEdges<A>(
   vertices: Iterable<A>,
@@ -33,6 +73,14 @@ export function fromVerticesAndEdges<A>(
   return fromIndexedEdges(values, pairs, compare)
 }
 
+// #######################################
+// EXPRESSION EVALUATION
+// #######################################
+
+// ##############################
+// Evaluation
+// ##############################
+
 /**
  * Evaluates finite syntax without recursive calls or intermediate adjacency graphs.
  * Vertex sets are merged by size; edges are accumulated once in a shared builder.
@@ -41,36 +89,19 @@ export function evaluate<A>(
   expression: Expression.Expr<A>,
   compare: Order.Order<A>,
 ): DirectedGraph<A> {
-  const values: A[] = []
-  const pending = [expression]
-  while (pending.length > 0) {
-    const node = pending.pop()!
-    switch (node._tag) {
-      case 'Empty':
-        break
-      case 'Vertex':
-        values.push(node.value)
-        break
-      case 'Overlay':
-        pending.push(node.right, node.left)
-        break
-      case 'Connect':
-        pending.push(node.to, node.from)
-        break
-      default:
-        return assertNever(node)
-    }
-  }
+  // Linearize the syntax tree
+  const postfix = postOrder(expression)
+  // Values and the stack machine below both read `postfix`, so the k-th vertex node is `values[k]`.
+  const values = postfix.flatMap((node) => (node._tag === 'Vertex' ? [node.value] : []))
+
+  // Assign vertex positions
   const { vertices, positions } = normalize(values, compare)
   const outgoing = vertices.map(() => new Set<number>())
-  // Both passes visit vertex leaves left to right, so the k-th leaf here is `values[k]`.
-  let leaf = 0
-  const frames: { node: Expression.Expr<A>; visited: boolean }[] = [
-    { node: expression, visited: false },
-  ]
+
+  // Run the stack machine, accumulating edges; each set holds one subexpression's vertices
   const sets: Set<number>[] = []
-  while (frames.length > 0) {
-    const { node, visited } = frames.pop()!
+  let leaf = 0
+  for (const node of postfix) {
     switch (node._tag) {
       case 'Empty':
         sets.push(new Set())
@@ -80,28 +111,13 @@ export function evaluate<A>(
         break
       case 'Overlay':
       case 'Connect': {
-        if (!visited) {
-          const { right, left } = match(node)
-            .with({ _tag: 'Overlay' }, (overlay) => ({ right: overlay.right, left: overlay.left }))
-            .with({ _tag: 'Connect' }, (connect) => ({ right: connect.to, left: connect.from }))
-            .exhaustive()
-          frames.push(
-            { node, visited: true },
-            { node: right, visited: false },
-            { node: left, visited: false },
-          )
-          break
-        }
         const right = sets.pop()!
         const left = sets.pop()!
-        match(node)
-          .with({ _tag: 'Overlay' }, () => undefined)
-          .with({ _tag: 'Connect' }, () => {
-            for (const source of left) {
-              for (const target of right) outgoing[source]!.add(target)
-            }
-          })
-          .exhaustive()
+        if (node._tag === 'Connect') {
+          for (const source of left) {
+            for (const target of right) outgoing[source]!.add(target)
+          }
+        }
         const larger = left.size >= right.size ? left : right
         const smaller = larger === left ? right : left
         for (const vertex of smaller) larger.add(vertex)
@@ -112,8 +128,47 @@ export function evaluate<A>(
         return assertNever(node)
     }
   }
+
+  // Build the graph
   return fromOutgoing(compare, vertices, outgoing)
 }
+
+// ##############################
+// Traversal
+// ##############################
+
+/** Nodes in post-order with leaves left to right, without recursive calls. */
+function postOrder<A>(expression: Expression.Expr<A>): Expression.Expr<A>[] {
+  // Visiting each node before its right then left subtree, and reversing, gives post-order.
+  const reversed: Expression.Expr<A>[] = []
+  const pending = [expression]
+  while (pending.length > 0) {
+    const node = pending.pop()!
+    reversed.push(node)
+    switch (node._tag) {
+      case 'Empty':
+      case 'Vertex':
+        break
+      case 'Overlay':
+        pending.push(node.left, node.right)
+        break
+      case 'Connect':
+        pending.push(node.from, node.to)
+        break
+      default:
+        return assertNever(node)
+    }
+  }
+  return reversed.reverse()
+}
+
+// #######################################
+// QUERIES
+// #######################################
+
+// ##############################
+// Vertices and edges
+// ##############################
 
 export function order<A>(graph: DirectedGraph<A>): Order.Order<A> {
   return stateOf(graph).order
@@ -137,6 +192,10 @@ export function hasVertex<A>(graph: DirectedGraph<A>, value: A): boolean {
 export function hasEdge<A>(graph: DirectedGraph<A>, source: A, target: A): boolean {
   return indexOf(successors(graph, source), target, order(graph)) >= 0
 }
+
+// ##############################
+// Neighbours
+// ##############################
 
 const noNeighbors: readonly never[] = Object.freeze([])
 
@@ -164,6 +223,14 @@ export function sinks<A>(graph: DirectedGraph<A>): readonly A[] {
   return Object.freeze(state.vertices.filter((_, index) => state.successors[index]!.length === 0))
 }
 
+// #######################################
+// TRANSFORMATIONS
+// #######################################
+
+// ##############################
+// Selection
+// ##############################
+
 /** Calls the predicate once per semantic vertex, in comparator order. */
 export function induce<A>(
   graph: DirectedGraph<A>,
@@ -176,6 +243,11 @@ export function induce<A>(
   ).graph
 }
 
+// ##############################
+// Reshaping
+// ##############################
+
+/** Keeps the vertex list, and so every vertex's position, unchanged. */
 export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   const state = stateOf(graph)
   return fromPositions(state.order, state.vertices, state.predecessors)
@@ -195,6 +267,14 @@ export function mapVertices<A, B>(
   )
 }
 
+// #######################################
+// CONVERSION AND COMPARISON
+// #######################################
+
+// ##############################
+// Conversion
+// ##############################
+
 /** Reconstructs topology, not the original construction history. */
 export function toExpression<A>(graph: DirectedGraph<A>): Expression.Expr<A> {
   let result = Expression.empty<A>()
@@ -209,30 +289,9 @@ export function toExpression<A>(graph: DirectedGraph<A>): Expression.Expr<A> {
   return result
 }
 
-/** Choose vertex identity once, then reuse the returned singleton constructor. */
-export function vertex<A>(compare: Order.Order<A>): (value: A) => DirectedGraph<A> {
-  return (value) => fromPositions(compare, [value], [[]])
-}
-
-export function empty<A>(compare: Order.Order<A>): DirectedGraph<A> {
-  return fromPositions(compare, [], [])
-}
-
-/**
- * Union both graphs, retaining left representatives when identities overlap.
- * Throws TypeError if the operands carry different comparator function objects.
- */
-export function overlay<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
-  return combine(left, right, false)
-}
-
-/**
- * Union both graphs and add every edge from a left vertex to a right vertex.
- * Throws TypeError if the operands carry different comparator function objects.
- */
-export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
-  return combine(left, right, true)
-}
+// ##############################
+// Equality
+// ##############################
 
 /** Compares exact topology after interpreting both operands under the explicit order. */
 export function equals<A>(
@@ -250,7 +309,9 @@ export function equals<A>(
     ) &&
     normalizedLeft.successors.every((targets, index) => {
       const other = normalizedRight.successors[index]!
-      return targets.length === other.length && targets.every((target, at) => target === other[at])
+      return (
+        targets.length === other.length && targets.every((target, slot) => target === other[slot])
+      )
     })
   )
 }

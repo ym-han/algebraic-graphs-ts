@@ -5,6 +5,10 @@ import { induced, stateOf, withMappedVertices } from './internal/topology.js'
 
 const state: unique symbol = Symbol('Dag')
 
+// #######################################
+// TYPES
+// #######################################
+
 /** An immutable graph with a previously established topological order. */
 export interface Dag<A> {
   readonly [state]: {
@@ -21,9 +25,17 @@ export interface CycleDetected<A> {
   readonly cycle: readonly [A, ...A[], A]
 }
 
+// #######################################
+// CONSTRUCTION
+// #######################################
+
+// ##############################
+// Trusted wrapper
+// ##############################
+
 /** Trusts that `positions` is a topological order of `graph`'s vertex positions. */
 function validated<A>(graph: Directed.DirectedGraph<A>, positions: ReadonlyArray<number>): Dag<A> {
-  const vertices = Directed.vertexList(graph)
+  const { vertices } = stateOf(graph)
   return Object.freeze({
     [state]: Object.freeze({
       graph,
@@ -33,14 +45,20 @@ function validated<A>(graph: Directed.DirectedGraph<A>, positions: ReadonlyArray
   })
 }
 
+// ##############################
+// Validation
+// ##############################
+
 /** Validate using iterative DFS; failures carry actual cycle edges, not leftover vertices. */
 export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>, CycleDetected<A>> {
   const { vertices, successors } = stateOf(graph)
+  // DFS state: white=0, grey=1 (on stack), black=2
   const colors = new Uint8Array(vertices.length)
   const stackIndex = new Int32Array(vertices.length).fill(-1)
   const finished: number[] = []
   const stack: { vertex: number; next: number }[] = []
 
+  // Iterate over every DFS root
   for (let root = 0; root < vertices.length; root++) {
     if (colors[root] !== 0) continue
     colors[root] = 1
@@ -76,8 +94,13 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
     }
   }
 
+  // Reverse post-order is a topological order
   return Result.succeed(validated(graph, finished.reverse()))
 }
+
+// ##############################
+// Trivial dags
+// ##############################
 
 export function empty<A>(order: Order.Order<A>): Dag<A> {
   return validated(Directed.empty(order), [])
@@ -87,6 +110,10 @@ export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
   const singleton = Directed.vertex(order)
   return (value) => validated(singleton(value), [0])
 }
+
+// #######################################
+// QUERIES
+// #######################################
 
 /** Share the immutable topology without weakening the original value. */
 export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
@@ -106,6 +133,14 @@ export function sinks<A>(dag: Dag<A>): ReadonlyArray<A> {
   return Directed.sinks(toDirected(dag))
 }
 
+// #######################################
+// TRANSFORMATIONS
+// #######################################
+
+// ##############################
+// Preserving acyclicity
+// ##############################
+
 /** Call the predicate once per vertex. Deletion preserves the existing acyclicity proof. */
 export function induce<A>(dag: Dag<A>, predicate: (value: A) => boolean): Dag<A> {
   const source = stateOf(toDirected(dag))
@@ -122,6 +157,10 @@ export function induce<A>(dag: Dag<A>, predicate: (value: A) => boolean): Dag<A>
 export function reverse<A>(dag: Dag<A>): Dag<A> {
   return validated(Directed.reverse(toDirected(dag)), [...dag[state].positions].reverse())
 }
+
+// ##############################
+// Requiring revalidation
+// ##############################
 
 /** Identification can introduce cycles, including cycles longer than a self-loop. */
 export function mapVertices<A, B>(

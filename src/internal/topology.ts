@@ -3,6 +3,10 @@ import type { Order } from 'effect'
 
 declare const DirectedGraphTypeId: unique symbol
 
+// #######################################
+// TYPES
+// #######################################
+
 /** Payloads and their comparison behavior must remain stable for this value's lifetime. */
 export interface DirectedGraph<A> {
   readonly [DirectedGraphTypeId]: (value: A) => A
@@ -26,6 +30,10 @@ export interface State<A> {
   readonly successorValues: readonly (readonly A[])[]
   readonly predecessorValues: readonly (readonly A[])[]
 }
+
+// #######################################
+// OPAQUE GRAPH VALUE
+// #######################################
 
 class GraphValue<A> implements DirectedGraph<A> {
   declare readonly [DirectedGraphTypeId]: (value: A) => A
@@ -53,7 +61,18 @@ export function stateOf<A>(graph: DirectedGraph<A>): State<A> {
   return GraphValue.state(graph)
 }
 
-/** Trusts its input: `vertices` sorted and distinct under `order`, `successors` ascending positions. */
+// #######################################
+// CONSTRUCTION
+// #######################################
+
+// ##############################
+// From positions
+// ##############################
+
+/**
+ * Trusts its input: `vertices` sorted and distinct under `order`, and one ascending list of
+ * in-range positions per vertex in `successors`. Freezes the arrays it is given.
+ */
 export function fromPositions<A>(
   order: Order.Order<A>,
   vertices: readonly A[],
@@ -82,6 +101,7 @@ export function fromPositions<A>(
   )
 }
 
+/** As `fromPositions`, with each vertex's successors given as an unordered set of positions. */
 export function fromOutgoing<A>(
   order: Order.Order<A>,
   vertices: readonly A[],
@@ -93,6 +113,10 @@ export function fromOutgoing<A>(
     outgoing.map((targets) => [...targets].sort((left, right) => left - right)),
   )
 }
+
+// ##############################
+// From indexed edges
+// ##############################
 
 /**
  * Sort and deduplicate, retaining the first encountered representative of each identity.
@@ -120,7 +144,10 @@ export function normalize<A>(
   return { vertices, positions }
 }
 
-/** Normalize `values` and add each edge, given as a pair of indices into `values`. */
+/**
+ * Normalize `values`, retaining the first occurrence of each identity, and add each edge,
+ * given as a pair of indices into `values` (not positions in the result).
+ */
 export function fromIndexedEdges<A>(
   values: readonly A[],
   edges: Iterable<readonly [number, number]>,
@@ -138,7 +165,18 @@ function* positionEdges<A>(state: State<A>, offset = 0): Generator<readonly [num
   }
 }
 
-/** Kept vertices stay sorted and distinct; `renumbered` maps each kept old position to its new one. */
+// #######################################
+// TRANSFORMATIONS
+// #######################################
+
+// ##############################
+// Induced subgraph
+// ##############################
+
+/**
+ * `keep` has one flag per vertex position. Kept vertices stay sorted and distinct;
+ * `renumbered` maps each kept old position to its new one and has holes for dropped ones.
+ */
 export function induced<A>(
   state: State<A>,
   keep: readonly boolean[],
@@ -163,6 +201,10 @@ export function induced<A>(
   return { graph, renumbered }
 }
 
+// ##############################
+// Vertex mapping
+// ##############################
+
 /** `mapped[i]` is the image of the vertex at position `i`; target identity may merge vertices. */
 export function withMappedVertices<A, B>(
   state: State<A>,
@@ -171,6 +213,10 @@ export function withMappedVertices<A, B>(
 ): DirectedGraph<B> {
   return fromIndexedEdges(mapped, positionEdges(state), targetOrder)
 }
+
+// ##############################
+// Combination
+// ##############################
 
 export function combine<A>(
   left: DirectedGraph<A>,
@@ -186,6 +232,8 @@ export function combine<A>(
   if (leftState.order !== rightState.order) {
     throw new TypeError('Graph composition requires the same Order function on both operands')
   }
+
+  // Edges in index space: left, right shifted by `offset`, then left-to-right connections
   const offset = leftState.vertices.length
   function* edges(): Generator<readonly [number, number]> {
     yield* positionEdges(leftState)
@@ -198,6 +246,7 @@ export function combine<A>(
       }
     }
   }
+
   // Left vertices come first, so left representatives win.
   return fromIndexedEdges<A>(
     [...leftState.vertices, ...rightState.vertices],
