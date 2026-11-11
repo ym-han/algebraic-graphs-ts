@@ -58,7 +58,6 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
   const finished: number[] = []
   const stack: { vertex: number; next: number }[] = []
 
-  // Iterate over every DFS root
   for (let root = 0; root < vertices.length; root++) {
     if (colors[root] !== 0) continue
     colors[root] = 1
