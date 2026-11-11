@@ -1,4 +1,4 @@
-import { Effect, Order, Result } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Order, Result } from 'effect'
 import { describe, expect, it } from 'vitest'
 import * as Dag from './dag.js'
 import * as Expr from './expression.js'
@@ -270,6 +270,76 @@ describe('Effect vertex mapping', () => {
         ),
         result.failure,
       )
+  })
+
+  it('finishes each asynchronous callback before starting the next', async () => {
+    // Earlier vertices sleep longer, so overlapping callbacks would finish out of order.
+    const trace: string[] = []
+    const result = await Effect.runPromise(
+      Dag.mapVerticesEffect(
+        makeDag(Expr.path([1, 2, 3])),
+        (value) =>
+          Effect.gen(function* () {
+            trace.push(`start ${value}`)
+            yield* Effect.sleep((4 - value) * 5)
+            trace.push(`end ${value}`)
+            return value * 10
+          }),
+        Order.Number,
+      ),
+    )
+    expect(trace).toEqual(['start 1', 'end 1', 'start 2', 'end 2', 'start 3', 'end 3'])
+    expect(Graph.edgeList(Dag.toDirected(result))).toEqual([
+      [10, 20],
+      [20, 30],
+    ])
+  })
+
+  it('stops at interruption without starting later callbacks', async () => {
+    const started: number[] = []
+    const interrupted: number[] = []
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>()
+        const fiber = yield* Effect.forkChild(
+          Dag.mapVerticesEffect(
+            makeDag(Expr.path([1, 2, 3])),
+            (value) =>
+              Effect.suspend(() => {
+                started.push(value)
+                if (value !== 2) return Effect.succeed(value)
+                return Deferred.succeed(reached, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Effect.sync(() => interrupted.push(value))),
+                )
+              }),
+            Order.Number,
+          ),
+        )
+        yield* Deferred.await(reached)
+        yield* Fiber.interrupt(fiber)
+        return yield* Fiber.await(fiber)
+      }),
+    )
+    expect(Exit.hasInterrupts(exit)).toBe(true)
+    expect(started).toEqual([1, 2])
+    expect(interrupted).toEqual([2])
+  })
+
+  it('reports a callback failure even when earlier results already form a cycle', async () => {
+    // Mapping 2 onto 1 turns the edge 1 -> 2 into a self-loop, but validation never runs.
+    const failure = { _tag: 'LookupFailed' as const }
+    const result = await Effect.runPromise(
+      Effect.result(
+        Dag.mapVerticesEffect(
+          makeDag(Expr.path([1, 2, 3])),
+          (value) => (value === 3 ? Effect.fail(failure) : Effect.succeed(value === 2 ? 1 : value)),
+          Order.Number,
+        ),
+      ),
+    )
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) expect(result.failure).toBe(failure)
   })
 
   it('does not invoke the callback for an empty graph', async () => {
