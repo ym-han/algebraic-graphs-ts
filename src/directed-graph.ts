@@ -253,7 +253,12 @@ export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   return fromPositions(state.order, state.vertices, state.predecessors)
 }
 
-/** Calls the callback once per semantic vertex; target identity may merge vertices and create cycles. */
+/**
+ * Calls the callback once per vertex, in source comparator order.
+ *
+ * When mapped values compare equal under `targetOrder`, the first one
+ * represents the merged vertex. Merging can create cycles.
+ */
 export function mapVertices<A, B>(
   graph: DirectedGraph<A>,
   mapVertex: (value: A) => B,
