@@ -1,15 +1,10 @@
 # algebraic-graphs-ts
 
-Algebraic graph construction and immutable, validated DAGs for TypeScript, using Effect 4. The design follows Haskell's [alga](https://github.com/snowleopard/alga).
+Partial TypeScript port of [alga](https://github.com/snowleopard/alga), a library (really, a formalism) for constructing and manipulating graphs in a type-safe, 'correct by construction' way.
+Covers directed graphs, including validated DAGs.
+Currently requires Effect 4, though I plan to make it possible to use this without Effect eventually.
 
-## Model
-
-| Module          | Purpose                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------- |
-| `Algebra`       | The four-operation interface, plus vertex, edge, edge-list and path builders                |
-| `Expr`          | Immutable construction syntax (`Empty`, `Vertex`, `Overlay`, `Connect`): fold, map, flatMap |
-| `DirectedGraph` | Evaluated topology under a chosen vertex identity; may contain cycles                       |
-| `Dag`           | Topology proven acyclic, with a cached topological order                                    |
+## Example
 
 `overlay` unions two graphs. `connect` also adds an edge from every vertex on the left to every vertex on the right, so `a.connect(b).connect(c)` includes a direct edge from `a` to `c`.
 
@@ -35,35 +30,9 @@ const program = Effect.gen(function* () {
 })
 ```
 
-Graphs are queryable as soon as they are built, and can be stored and composed later. `DirectedGraph.empty(order)`, `DirectedGraph.overlay(left, right)` and `DirectedGraph.connect(left, right)` are the function forms. Subpath imports are available: `algebraic-graphs-ts/expression`, `/algebra`, `/directed-graph` and `/dag`.
-
 ## Vertex identity
 
-Every graph carries an Effect `Order.Order<A>`, which must be a lawful total order. Two values denote the same vertex exactly when the order returns zero. Vertices and neighbour lists are sorted by it, and duplicate vertices and edges collapse.
-
-When several values denote one vertex, the first one encountered is kept: left to right in an expression, the left operand in `overlay`/`connect`, and explicit vertices before edge endpoints in `fromVerticesAndEdges`. Transformations call their callback once per vertex, in comparator order. Expression `map` and `flatMap` instead visit every occurrence.
-
-Composition requires the **same comparator function object** on both operands, and throws a `TypeError` otherwise, even for equivalent comparisons. Reuse a named order or the partially applied constructor. To have the type checker catch mixed rules, brand the vertex type and define its order once, much as a Haskell newtype selects an `Ord` instance:
-
-```ts
-import { Brand, Order } from 'effect'
-
-type Username = Brand.Branded<string, 'Username'>
-const Username = Brand.nominal<Username>()
-const usernameOrder: Order.Order<Username> = Order.mapInput(Order.String, (name: Username) =>
-  name.toLowerCase(),
-)
-
-const user = DirectedGraph.vertex(usernameOrder)
-user(Username('Ada')).connect(user(Username('ada'))) // one vertex, with a self-loop
-user(Username('Ada')).connect(DirectedGraph.vertex(Order.String)('b')) // type error
-```
-
-A per-constructor type tag, like Haskell's `ST s`, could reject all mixing statically. It was not adopted because it would add a type parameter to every graph and stop graphs from separate constructors that share an order from being combined.
-
-To reinterpret a graph under another order, which can merge vertices and create cycles, use `DirectedGraph.evaluate(DirectedGraph.toExpression(graph), anotherOrder)`. `DirectedGraph.equals(left, right, order)` compares exact topology under an explicitly chosen order.
-
-Graphs, returned arrays, edge tuples, expression nodes and cycle reports are immutable. Vertex payloads remain caller-owned, so their identity-relevant fields must stay stable; use IDs as vertices when application data is mutable.
+An Effect `Order.Order<A>` determines vertex identity. Two values denote the same vertex when it returns zero. See the [vertex identity guide](docs/vertex-identity.md) for composition, branding, and changing the order.
 
 ## DAGs
 
@@ -76,13 +45,17 @@ Graphs, returned arrays, edge tuples, expression nodes and cycle reports are imm
 
 ## Performance notes
 
-Each fluent operation builds a new immutable graph. For large constructions, build an `Expr` and call `DirectedGraph.evaluate(expression, order)`, which accumulates edges once without intermediate graphs. Evaluation, folding and DAG validation are iterative, so deep expressions do not overflow the call stack. `reverse` and `induce` reuse the existing vertex order rather than re-sorting.
+Each fluent operation builds a new immutable graph. For large constructions, build an `Expr` and call `DirectedGraph.evaluate(expression, order)` to accumulate edges without building intermediate graphs. Evaluation, folding and DAG validation are iterative, so deep expressions do not overflow the call stack. `reverse` and `induce` reuse the existing vertex order rather than re-sorting.
+
+Evaluation still examines every left-to-right vertex pair at each `connect`. Joining two disjoint sets of `n` vertices adds `n²` edges. For data already in vertex and edge lists, use `DirectedGraph.fromVerticesAndEdges`.
 
 ## Scope
 
 Undirected graphs, path enumeration, serialization and edge labels are later work. Graphs are compared by exact edges, not by reachability.
 
 ## Development
+
+See [Architecture](docs/architecture.md) for a map of the modules.
 
 Use the pnpm version recorded in `package.json`, and Effect as a peer dependency.
 
