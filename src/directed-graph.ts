@@ -8,7 +8,6 @@ import {
   fromIndexedEdges,
   fromOutgoing,
   fromPositions,
-  induced,
   normalize,
   stateOf,
   withMappedVertices,
@@ -237,10 +236,25 @@ export function induce<A>(
   predicate: (value: A) => boolean,
 ): DirectedGraph<A> {
   const state = stateOf(graph)
-  return induced(
-    state,
-    state.vertices.map((value) => predicate(value)),
-  ).graph
+  const keep = state.vertices.map((value) => predicate(value))
+  // Kept vertices stay sorted and distinct; renumber positions over them.
+  const kept: number[] = []
+  const renumbered: number[] = []
+  for (const [position, keepIt] of keep.entries()) {
+    if (keepIt) {
+      renumbered[position] = kept.length
+      kept.push(position)
+    }
+  }
+  return fromPositions<A>(
+    state.order,
+    kept.map((position) => state.vertices[position]!),
+    kept.map((position) =>
+      state.successors[position]!.filter((target) => keep[target]).map(
+        (target) => renumbered[target]!,
+      ),
+    ),
+  )
 }
 
 // ##############################

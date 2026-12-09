@@ -1,7 +1,8 @@
 /** Validated acyclic topology. Arbitrary vertex identification must be checked again. */
 import { Effect, Result, type Order } from 'effect'
 import * as Directed from './directed-graph.js'
-import { induced, stateOf, withMappedVertices } from './internal/topology.js'
+import { MinHeap } from './internal/min-heap.js'
+import { stateOf, withMappedVertices, type State } from './internal/topology.js'
 
 const state: unique symbol = Symbol('Dag')
 
@@ -13,16 +14,18 @@ const state: unique symbol = Symbol('Dag')
 export interface Dag<A> {
   readonly [state]: {
     readonly graph: Directed.DirectedGraph<A>
-    /** Vertex positions, kept so transformations can reuse the order without lookups. */
-    readonly positions: ReadonlyArray<number>
-    readonly topological: ReadonlyArray<A>
+    /** Computed on first request and then reused. */
+    readonly topological: () => ReadonlyArray<A>
   }
 }
 
 export interface CycleDetected<A> {
   readonly _tag: 'CycleDetected'
-  /** A closed directed walk, including its repeated endpoint. */
-  readonly cycle: readonly [A, ...A[], A]
+  /**
+   * A simple cycle of graph representatives, starting at its smallest vertex. Each vertex
+   * has an edge to the next, and the last to the first; a self-loop is `[a]`.
+   */
+  readonly cycle: readonly [A, ...A[]]
 }
 
 // #######################################
@@ -33,16 +36,35 @@ export interface CycleDetected<A> {
 // Trusted wrapper
 // ##############################
 
-/** Trusts that `positions` is a topological order of `graph`'s vertex positions. */
-function validated<A>(graph: Directed.DirectedGraph<A>, positions: ReadonlyArray<number>): Dag<A> {
-  const { vertices } = stateOf(graph)
+/** Trusts that `graph` is acyclic. */
+function validated<A>(graph: Directed.DirectedGraph<A>): Dag<A> {
+  let topological: ReadonlyArray<A> | undefined
   return Object.freeze({
     [state]: Object.freeze({
       graph,
-      positions: Object.freeze([...positions]),
-      topological: Object.freeze(positions.map((position) => vertices[position]!)),
+      topological: () => (topological ??= smallestTopologicalOrder(stateOf(graph))),
     }),
   })
+}
+
+/**
+ * Repeatedly take the smallest vertex whose predecessors are all placed. Positions follow
+ * comparator order, so a min-heap of positions needs no comparator calls.
+ */
+function smallestTopologicalOrder<A>({
+  vertices,
+  successors,
+  predecessors,
+}: State<A>): readonly A[] {
+  const unplaced = predecessors.map((sources) => sources.length)
+  const ready = new MinHeap()
+  for (const [position, count] of unplaced.entries()) if (count === 0) ready.push(position)
+  const order: A[] = []
+  for (let next = ready.pop(); next !== undefined; next = ready.pop()) {
+    order.push(vertices[next]!)
+    for (const target of successors[next]!) if (--unplaced[target]! === 0) ready.push(target)
+  }
+  return Object.freeze(order)
 }
 
 // ##############################
@@ -55,7 +77,6 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
   // DFS state: white=0, grey=1 (on stack), black=2
   const colors = new Uint8Array(vertices.length)
   const stackIndex = new Int32Array(vertices.length).fill(-1)
-  const finished: number[] = []
   const stack: { vertex: number; next: number }[] = []
 
   for (let root = 0; root < vertices.length; root++) {
@@ -70,17 +91,24 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
       if (frame.next === neighbors.length) {
         colors[frame.vertex] = 2
         stackIndex[frame.vertex] = -1
-        finished.push(frame.vertex)
         stack.pop()
         continue
       }
 
       const next = neighbors[frame.next++]!
       if (colors[next] === 1) {
-        // The stack from `next` upwards is a path back to it; closing it gives the cycle.
-        const start = vertices[next]!
-        const path = stack.slice(stackIndex[next]! + 1).map(({ vertex }) => vertices[vertex]!)
-        const cycle: readonly [A, ...A[], A] = [start, ...path, start]
+        // The stack from `next` upwards is a path back to it. Positions follow comparator
+        // order, so rotating to the least position starts the cycle at its smallest vertex.
+        const path = stack.slice(stackIndex[next]!).map(({ vertex }) => vertex)
+        const least = path.reduce(
+          (best, position, index) => (position < path[best]! ? index : best),
+          0,
+        )
+        const rest = [...path.slice(least + 1), ...path.slice(0, least)]
+        const cycle: readonly [A, ...A[]] = [
+          vertices[path[least]!]!,
+          ...rest.map((position) => vertices[position]!),
+        ]
         return Result.fail(
           Object.freeze({ _tag: 'CycleDetected' as const, cycle: Object.freeze(cycle) }),
         )
@@ -93,8 +121,7 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
     }
   }
 
-  // Reverse post-order is a topological order
-  return Result.succeed(validated(graph, finished.reverse()))
+  return Result.succeed(validated(graph))
 }
 
 // ##############################
@@ -102,12 +129,12 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
 // ##############################
 
 export function empty<A>(order: Order.Order<A>): Dag<A> {
-  return validated(Directed.empty(order), [])
+  return validated(Directed.empty(order))
 }
 
 export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
   const singleton = Directed.vertex(order)
-  return (value) => validated(singleton(value), [0])
+  return (value) => validated(singleton(value))
 }
 
 // #######################################
@@ -119,9 +146,18 @@ export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
   return dag[state].graph
 }
 
-/** A deterministic topological order; unrelated vertices need not be in comparator order. */
+/**
+ * The smallest topological order under the graph's comparator: each vertex is the least
+ * one whose predecessors all come before it. Equal graphs therefore give equal orders.
+ *
+ * Why guarantee it: callers come to depend on whatever order is returned, so it should be a
+ * property of the graph rather than of how the Dag was built (e.g. via `induce` or `reverse`).
+ */
+// TODO(2026-12-10): Revisit whether to guarantee this order or leave it unspecified. An
+// unspecified order would let induce/reverse reuse the parent's order and avoid the heap, but
+// callers tend to depend on whatever order is returned, and equal graphs could then disagree.
 export function topologicalOrder<A>(dag: Dag<A>): ReadonlyArray<A> {
-  return dag[state].topological
+  return dag[state].topological()
 }
 
 export function sources<A>(dag: Dag<A>): ReadonlyArray<A> {
@@ -142,19 +178,11 @@ export function sinks<A>(dag: Dag<A>): ReadonlyArray<A> {
 
 /** Call the predicate once per vertex. Deletion preserves the existing acyclicity proof. */
 export function induce<A>(dag: Dag<A>, predicate: (value: A) => boolean): Dag<A> {
-  const source = stateOf(toDirected(dag))
-  const keep = source.vertices.map((value) => predicate(value))
-  const { graph, renumbered } = induced(source, keep)
-  return validated(
-    graph,
-    dag[state].positions
-      .filter((position) => keep[position])
-      .map((position) => renumbered[position]!),
-  )
+  return validated(Directed.induce(toDirected(dag), predicate))
 }
 
 export function reverse<A>(dag: Dag<A>): Dag<A> {
-  return validated(Directed.reverse(toDirected(dag)), [...dag[state].positions].reverse())
+  return validated(Directed.reverse(toDirected(dag)))
 }
 
 // ##############################

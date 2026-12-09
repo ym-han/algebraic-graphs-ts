@@ -4,25 +4,36 @@ import * as Dag from './dag.js'
 import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
 
+/** The smallest topological order, found by trying every unplaced vertex in comparator order. */
 function expectTopological<A>(dag: Dag.Dag<A>) {
   const graph = Dag.toDirected(dag)
   const compare = Graph.order(graph)
-  const sorted = Dag.topologicalOrder(dag)
-  expect([...sorted].sort(compare)).toEqual(Graph.vertexList(graph))
-  for (const [source, target] of Graph.edgeList(graph)) {
-    expect(sorted.findIndex((value) => compare(value, source) === 0)).toBeLessThan(
-      sorted.findIndex((value) => compare(value, target) === 0),
+  const placed: A[] = []
+  const unplaced = [...Graph.vertexList(graph)]
+  while (unplaced.length > 0) {
+    const index = unplaced.findIndex((value) =>
+      Graph.predecessors(graph, value).every((source) =>
+        placed.some((done) => compare(done, source) === 0),
+      ),
     )
+    expect(index).toBeGreaterThanOrEqual(0)
+    placed.push(...unplaced.splice(index, 1))
   }
+  expect(Dag.topologicalOrder(dag)).toEqual(placed)
 }
 
+/** A simple cycle of graph edges, closed by the last-to-first edge, from its smallest vertex. */
 function expectCycle<A>(graph: Graph.DirectedGraph<A>, failure: Dag.CycleDetected<A>) {
   expect(failure._tag).toBe('CycleDetected')
-  expect(failure.cycle.length).toBeGreaterThanOrEqual(2)
-  const cycle = failure.cycle
-  expect(Graph.order(graph)(cycle[0], cycle[cycle.length - 1]!)).toBe(0)
-  for (let index = 1; index < cycle.length; index++) {
-    expect(Graph.hasEdge(graph, cycle[index - 1]!, cycle[index]!)).toBe(true)
+  const { cycle } = failure
+  const compare = Graph.order(graph)
+  for (const [index, value] of cycle.entries()) {
+    expect(Graph.hasEdge(graph, value, cycle[(index + 1) % cycle.length]!)).toBe(true)
+    expect(compare(cycle[0], value)).toBeLessThanOrEqual(index === 0 ? 0 : -1)
+  }
+  const sorted = [...cycle].sort(compare)
+  for (let index = 1; index < sorted.length; index++) {
+    expect(compare(sorted[index - 1]!, sorted[index]!)).toBeLessThan(0)
   }
 }
 
@@ -136,7 +147,7 @@ describe('DAG validation', () => {
     const targetOrder: Order.Order<number> = () => 0
     const collapsed = Dag.mapVertices(dag, (value) => value, targetOrder)
     expect(Result.isFailure(collapsed)).toBe(true)
-    if (Result.isFailure(collapsed)) expect(collapsed.failure.cycle).toEqual([1, 1])
+    if (Result.isFailure(collapsed)) expect(collapsed.failure.cycle).toEqual([1])
     expectTopological(Result.getOrThrow(Dag.mapVertices(dag, (value) => -value, Order.Number)))
   })
 
@@ -162,7 +173,7 @@ describe('DAG validation', () => {
   })
 })
 
-// Evaluation, DFS validation and expression round trips must not depend on the JS call stack.
+// Evaluation, validation, ordering and expression round trips must not depend on the JS call stack.
 describe('deep constructions', () => {
   const size = 50_000
   const values = Array.from({ length: size }, (_, index) => index)
@@ -185,7 +196,7 @@ describe('deep constructions', () => {
     const result = Dag.make(graph)
     expect(Result.isFailure(result)).toBe(true)
     if (Result.isFailure(result)) {
-      expect(result.failure.cycle).toHaveLength(size + 1)
+      expect(result.failure.cycle).toHaveLength(size)
       expectCycle(graph, result.failure)
     }
   })

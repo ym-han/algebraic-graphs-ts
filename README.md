@@ -47,7 +47,9 @@ An Effect `Order.Order<A>` determines vertex identity. Two values denote the sam
 
 ## DAGs
 
-Compose directed graphs, then call `Dag.make` to validate the result. If validation fails, the error contains a cycle with its starting vertex repeated at the end.
+Compose directed graphs, then call `Dag.make` to validate the result. If validation fails, the error contains one simple cycle, starting at its smallest vertex and closed by the edge from its last vertex back to the first; a self-loop is `[a]`.
+
+`Dag.topologicalOrder` returns the smallest topological order under the graph's comparator, so equal graphs give equal orders. It is computed on first use.
 
 ## Performance notes
 

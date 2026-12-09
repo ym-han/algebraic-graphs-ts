@@ -7,7 +7,7 @@ An `Expr` records how a graph is built. `DirectedGraph.evaluate` turns that expr
 | `Algebra`       | Defines the four constructors and provides builders for vertices, edges and paths.   |
 | `Expr`          | Stores immutable construction syntax and supports folding, mapping and substitution. |
 | `DirectedGraph` | Represents directed topology under a chosen vertex identity.                         |
-| `Dag`           | Represents validated acyclic topology and caches a topological order.                |
+| `Dag`           | Represents validated acyclic topology; computes its topological order on first use.  |
 
 ## Comparator compatibility
 

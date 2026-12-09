@@ -170,38 +170,6 @@ function* positionEdges<A>(state: State<A>, offset = 0): Generator<readonly [num
 // #######################################
 
 // ##############################
-// Induced subgraph
-// ##############################
-
-/**
- * `keep` has one flag per vertex position. Kept vertices stay sorted and distinct;
- * `renumbered` maps each kept old position to its new one and has holes for dropped ones.
- */
-export function induced<A>(
-  state: State<A>,
-  keep: readonly boolean[],
-): { graph: DirectedGraph<A>; renumbered: readonly number[] } {
-  const kept: number[] = []
-  const renumbered: number[] = []
-  for (const [position, keepIt] of keep.entries()) {
-    if (keepIt) {
-      renumbered[position] = kept.length
-      kept.push(position)
-    }
-  }
-  const graph = fromPositions<A>(
-    state.order,
-    kept.map((position) => state.vertices[position]!),
-    kept.map((position) =>
-      state.successors[position]!.filter((target) => keep[target]).map(
-        (target) => renumbered[target]!,
-      ),
-    ),
-  )
-  return { graph, renumbered }
-}
-
-// ##############################
 // Vertex mapping
 // ##############################
 

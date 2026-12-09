@@ -190,6 +190,19 @@ function isAcyclic(graph: Relation): boolean {
   return reach.every((row, index) => !row[index])
 }
 
+/** Repeatedly place the smallest vertex whose predecessors are all placed. */
+function smallestOrder({ vertices, edges }: Relation): number[] {
+  const placed: number[] = []
+  const unplaced = [...vertices]
+  while (unplaced.length > 0) {
+    const index = unplaced.findIndex((value) =>
+      edges.every(([source, target]) => target !== value || placed.includes(source)),
+    )
+    placed.push(...unplaced.splice(index, 1))
+  }
+  return placed
+}
+
 function expectDagResult(
   result: Result.Result<Dag.Dag<number>, Dag.CycleDetected<number>>,
   expected: Relation,
@@ -198,11 +211,7 @@ function expectDagResult(
   expect(Result.isSuccess(result)).toBe(isAcyclic(expected))
   if (Result.isSuccess(result)) {
     expect(topology(Dag.toDirected(result.success), key)).toEqual(expected)
-    const order = Dag.topologicalOrder(result.success).map(key)
-    expect([...order].sort((a, b) => a - b)).toEqual(expected.vertices)
-    for (const [source, target] of expected.edges) {
-      expect(order.indexOf(source)).toBeLessThan(order.indexOf(target))
-    }
+    expect(Dag.topologicalOrder(result.success).map(key)).toEqual(smallestOrder(expected))
     expect(Dag.sources(result.success).map(key)).toEqual(
       expected.vertices.filter((value) => !expected.edges.some(([, target]) => target === value)),
     )
@@ -211,13 +220,13 @@ function expectDagResult(
     )
   } else {
     expect(result.failure._tag).toBe('CycleDetected')
+    // A simple cycle, closed by its last-to-first edge, starting at its smallest vertex
     const cycle = result.failure.cycle.map(key)
-    expect(cycle.length).toBeGreaterThanOrEqual(2)
-    expect(cycle[0]).toBe(cycle[cycle.length - 1])
-    for (let index = 1; index < cycle.length; index++) {
-      expect(expected.edges.some(([a, b]) => a === cycle[index - 1] && b === cycle[index])).toBe(
-        true,
-      )
+    expect(new Set(cycle).size).toBe(cycle.length)
+    expect(cycle[0]).toBe(Math.min(...cycle))
+    for (const [index, source] of cycle.entries()) {
+      const target = cycle[(index + 1) % cycle.length]
+      expect(expected.edges.some(([a, b]) => a === source && b === target)).toBe(true)
     }
   }
 }
