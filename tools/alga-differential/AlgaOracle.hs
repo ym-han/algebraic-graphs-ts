@@ -20,34 +20,42 @@ evaluate = \case
   O l r -> overlay (evaluate l) (evaluate r)
   C l r -> connect (evaluate l) (evaluate r)
 
+-- JSON rendering; keys are plain ASCII, so 'show' quotes them correctly.
+object :: [(String, String)] -> String
+object fields = "{" <> intercalate "," [show k <> ":" <> v | (k, v) <- fields] <> "}"
+
+array :: [String] -> String
+array xs = "[" <> intercalate "," xs <> "]"
+
 ints :: [Int] -> String
-ints xs = "[" <> intercalate "," (map show xs) <> "]"
+ints = array . map show
 
 topology :: AdjacencyMap Int -> String
-topology g =
-  "{\"vertices\":" <> ints (vertexList g)
-    <> ",\"edges\":[" <> intercalate "," [ints [a, b] | (a, b) <- edgeList g] <> "]}"
+topology g = object
+  [ ("vertices", ints $ vertexList g)
+  , ("edges",    array [ints [a, b] | (a, b) <- edgeList g])
+  ]
 
 -- | One neighbour list per vertex, in 'vertexList' order.
 neighbours :: (Int -> AdjacencyMap Int -> Set.Set Int) -> AdjacencyMap Int -> String
-neighbours f g = "[" <> intercalate "," [ints (Set.toAscList (f v g)) | v <- vertexList g] <> "]"
+neighbours f g = array [ints $ Set.toAscList $ f v g | v <- vertexList g]
 
 oracle :: (Expr, [Int], [(Int, Int)]) -> String
-oracle (expr, kept, table) =
-  "{\"graph\":" <> topology g
-    <> ",\"postSet\":" <> neighbours postSet g
-    <> ",\"preSet\":" <> neighbours preSet g
-    <> ",\"transpose\":" <> topology (transpose g)
-    <> ",\"induce\":" <> topology (induce (`Set.member` Set.fromList kept) g)
-    <> ",\"gmap\":" <> topology (gmap (Map.fromList table Map.!) g)
-    <> ",\"acyclic\":" <> (if isAcyclic g then "true" else "false")
-    <> ",\"topSort\":" <> sorted (topSort g)
-    <> "}"
+oracle (expr, kept, table) = object
+  [ ("graph",     topology g)
+  , ("postSet",   neighbours postSet g)
+  , ("preSet",    neighbours preSet g)
+  , ("transpose", topology $ transpose g)
+  , ("induce",    topology $ induce (`Set.member` Set.fromList kept) g)
+  , ("gmap",      topology $ gmap (Map.fromList table Map.!) g)
+  , ("acyclic",   if isAcyclic g then "true" else "false")
+  , ("topSort",   sorted $ topSort g)
+  ]
   where
     g = evaluate expr
     sorted = \case
-      Right order -> "{\"order\":" <> ints order <> "}"
-      Left cycle  -> "{\"cycle\":" <> ints (NonEmpty.toList cycle) <> "}"
+      Right order -> object [("order", ints order)]
+      Left cycle  -> object [("cycle", ints $ NonEmpty.toList cycle)]
 
 main :: IO ()
 main = interact (unlines . map (oracle . read) . lines)
