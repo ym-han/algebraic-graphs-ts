@@ -3,7 +3,7 @@
 import { Effect, Result, type Order } from 'effect'
 import * as Directed from './directed-graph.js'
 import { MinHeap } from './internal/min-heap.js'
-import { stateOf, withMappedVertices, type State } from './internal/topology.js'
+import { stateOf, withVertexImages, type State } from './internal/topology.js'
 
 declare const DagTypeId: unique symbol
 
@@ -220,10 +220,10 @@ export function mapVerticesEffect<A, B, E, R>(
   mapVertex: (value: A) => Effect.Effect<B, E, R>,
   targetOrder: Order.Order<B>,
 ): Effect.Effect<Dag<B>, E | CycleDetected<B>, R> {
-  const source = stateOf(toDirected(dag))
-  // Results line up with vertex positions, so no lookup is needed to place them.
+  const graph = toDirected(dag)
+  // Results line up with the vertex list, so no lookup is needed to place them.
   return Effect.flatMap(
-    Effect.forEach(source.vertices, (value) => mapVertex(value)),
-    (mapped) => Effect.fromResult(make(withMappedVertices(source, mapped, targetOrder))),
+    Effect.forEach(Directed.vertexList(graph), (value) => mapVertex(value)),
+    (images) => Effect.fromResult(make(withVertexImages(graph, images, targetOrder))),
   )
 }

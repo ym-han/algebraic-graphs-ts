@@ -3,18 +3,19 @@
 import type { Order } from 'effect'
 import * as Expression from './expression.js'
 import { assertNever } from './internal/assert-never.js'
-import { indexOf } from './internal/ordered.js'
 import {
   combine,
   EdgeBuilder,
   fromPositions,
+  indexOf,
+  induced,
   leftToRight,
   noConnections,
   reversedGraph,
+  sameTopology,
   stateOf,
-  withMappedVertices,
+  withVertexImages,
   type DirectedGraph,
-  type State,
 } from './internal/topology.js'
 
 export type { DirectedGraph } from './internal/topology.js'
@@ -76,7 +77,7 @@ export function fromVerticesAndEdges<A>(
   for (let index = firstEndpoint; index < values.length; index += 2) {
     builder.add(positions[index]!, positions[index + 1]!)
   }
-  return builder.build()
+  return builder.toGraph()
 }
 
 // #######################################
@@ -132,7 +133,7 @@ export function evaluate<A>(
   }
 
   // Build the graph
-  return builder.build()
+  return builder.toGraph()
 }
 
 // ##############################
@@ -238,26 +239,7 @@ export function induce<A>(
   graph: DirectedGraph<A>,
   predicate: (value: A) => boolean,
 ): DirectedGraph<A> {
-  const state = stateOf(graph)
-  const keep = state.vertices.map((value) => predicate(value))
-  // Kept vertices stay sorted and distinct; renumber positions over them.
-  const kept: number[] = []
-  const renumbered: number[] = []
-  for (const [position, keepIt] of keep.entries()) {
-    if (keepIt) {
-      renumbered[position] = kept.length
-      kept.push(position)
-    }
-  }
-  return fromPositions<A>(
-    state.order,
-    kept.map((position) => state.vertices[position]!),
-    kept.map((position) =>
-      state.successors[position]!.filter((target) => keep[target]).map(
-        (target) => renumbered[target]!,
-      ),
-    ),
-  )
+  return induced(graph, predicate)
 }
 
 // ##############################
@@ -280,10 +262,9 @@ export function mapVertices<A, B>(
   mapVertex: (value: A) => B,
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
-  const state = stateOf(graph)
-  return withMappedVertices(
-    state,
-    state.vertices.map((value) => mapVertex(value)),
+  return withVertexImages(
+    graph,
+    vertexList(graph).map((value) => mapVertex(value)),
     targetOrder,
   )
 }
@@ -320,29 +301,5 @@ export function equals<A>(
   right: DirectedGraph<A>,
   compare: Order.Order<A>,
 ): boolean {
-  const normalizedLeft = interpretedUnder(left, compare)
-  const normalizedRight = interpretedUnder(right, compare)
-  // With aligned vertex lists, equal successor positions mean equal edges.
-  return (
-    normalizedLeft.vertices.length === normalizedRight.vertices.length &&
-    normalizedLeft.vertices.every(
-      (value, index) => compare(value, normalizedRight.vertices[index]!) === 0,
-    ) &&
-    normalizedLeft.successors.every((targets, index) => {
-      const other = normalizedRight.successors[index]!
-      return (
-        targets.length === other.length && targets.every((target, slot) => target === other[slot])
-      )
-    })
-  )
-}
-
-/**
- * Fast path: a graph whose Order is `compare` itself (the same function) is already sorted
- * and distinct under it, so it needs no re-sort.
- */
-function interpretedUnder<A>(graph: DirectedGraph<A>, compare: Order.Order<A>): State<A> {
-  return order(graph) === compare
-    ? stateOf(graph)
-    : stateOf(mapVertices(graph, (value) => value, compare))
+  return sameTopology(left, right, compare)
 }

@@ -207,7 +207,7 @@ export class EdgeBuilder<A> {
     }
   }
 
-  build(): DirectedGraph<A> {
+  toGraph(): DirectedGraph<A> {
     return fromPositions(
       this.order,
       this.vertices,
@@ -246,6 +246,20 @@ function normalize<A>(
   return { vertices, positions }
 }
 
+/** Returns the comparator-equal position in a sorted vertex array, or -1. */
+export function indexOf<A>(vertices: readonly A[], value: A, compare: Order.Order<A>): number {
+  let low = 0
+  let high = vertices.length - 1
+  while (low <= high) {
+    const middle = (low + high) >>> 1
+    const ordering = compare(vertices[middle]!, value)
+    if (ordering === 0) return middle
+    if (ordering < 0) low = middle + 1
+    else high = middle - 1
+  }
+  return -1
+}
+
 // #######################################
 // TRANSFORMATIONS
 // #######################################
@@ -254,20 +268,52 @@ function normalize<A>(
 // Vertex mapping
 // ##############################
 
-/** `mapped[i]` is the image of the vertex at position `i`; target identity may merge vertices. */
-export function withMappedVertices<A, B>(
-  state: State<A>,
-  mapped: readonly B[],
+/**
+ * Requires `images[i]` to be the image of `vertexList(graph)[i]`, i.e. of the i-th vertex in
+ * comparator order; target identity may merge vertices.
+ */
+export function withVertexImages<A, B>(
+  graph: DirectedGraph<A>,
+  images: readonly B[],
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
-  const { builder, positions } = EdgeBuilder.normalizing(mapped, targetOrder)
+  const { successors } = stateOf(graph)
+  const { builder, positions } = EdgeBuilder.normalizing(images, targetOrder)
   // An order-preserving injection keeps every position, so the rows are shared as they are,
   // skipping the Sets and the re-sort.
   if (positions.every((position, index) => position === index)) {
-    return fromPositions(targetOrder, builder.vertices, state.successors)
+    return fromPositions(targetOrder, builder.vertices, successors)
   }
-  builder.addRenumbered(state.successors, positions)
-  return builder.build()
+  builder.addRenumbered(successors, positions)
+  return builder.toGraph()
+}
+
+// ##############################
+// Selection
+// ##############################
+
+/** Calls `keep` once per vertex, in comparator order. */
+export function induced<A>(graph: DirectedGraph<A>, keep: (value: A) => boolean): DirectedGraph<A> {
+  const state = stateOf(graph)
+  const kept = state.vertices.map((value) => keep(value))
+  // Kept vertices stay sorted and distinct; renumber positions over them.
+  const positions: number[] = []
+  const renumbered: number[] = []
+  for (const [position, keepIt] of kept.entries()) {
+    if (keepIt) {
+      renumbered[position] = positions.length
+      positions.push(position)
+    }
+  }
+  return fromPositions<A>(
+    state.order,
+    positions.map((position) => state.vertices[position]!),
+    positions.map((position) =>
+      state.successors[position]!.filter((target) => kept[target]).map(
+        (target) => renumbered[target]!,
+      ),
+    ),
+  )
 }
 
 // ##############################
@@ -321,7 +367,7 @@ export function combine<A>(
   builder.addRenumbered(leftState.successors, leftPositions)
   builder.addRenumbered(rightState.successors, rightPositions)
   connections(builder, leftPositions, rightPositions)
-  return builder.build()
+  return builder.toGraph()
 }
 
 /**
@@ -352,4 +398,40 @@ function mergeVertices<A>(left: readonly A[], right: readonly A[], compare: Orde
     if (takeRight) rightPositions[rightIndex++] = position
   }
   return { vertices, leftPositions, rightPositions }
+}
+
+// #######################################
+// EQUALITY
+// #######################################
+
+/** Exact topology after interpreting both graphs under `compare`. */
+export function sameTopology<A>(
+  left: DirectedGraph<A>,
+  right: DirectedGraph<A>,
+  compare: Order.Order<A>,
+): boolean {
+  const normalizedLeft = interpretedUnder(left, compare)
+  const normalizedRight = interpretedUnder(right, compare)
+  // With aligned vertex lists, equal successor positions mean equal edges.
+  return (
+    normalizedLeft.vertices.length === normalizedRight.vertices.length &&
+    normalizedLeft.vertices.every(
+      (value, index) => compare(value, normalizedRight.vertices[index]!) === 0,
+    ) &&
+    normalizedLeft.successors.every((targets, index) => {
+      const other = normalizedRight.successors[index]!
+      return (
+        targets.length === other.length && targets.every((target, slot) => target === other[slot])
+      )
+    })
+  )
+}
+
+/**
+ * Fast path: a graph whose Order is `compare` itself (the same function) is already sorted
+ * and distinct under it, so it needs no re-sort.
+ */
+function interpretedUnder<A>(graph: DirectedGraph<A>, compare: Order.Order<A>): State<A> {
+  const state = stateOf(graph)
+  return state.order === compare ? state : stateOf(withVertexImages(graph, state.vertices, compare))
 }
