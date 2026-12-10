@@ -207,9 +207,10 @@ export function fromIndexedEdges<A>(
   return fromOutgoing(order, vertices, outgoing)
 }
 
-function* positionEdges<A>(state: State<A>): Generator<readonly [number, number]> {
+/** Adds the edges of `state`, renumbering position `i` to `positions[i]`. */
+function addEdges<A>(outgoing: Set<number>[], state: State<A>, positions: readonly number[]) {
   for (const [source, targets] of state.successors.entries()) {
-    for (const target of targets) yield [source, target]
+    for (const target of targets) outgoing[positions[source]!]!.add(positions[target]!)
   }
 }
 
@@ -227,7 +228,14 @@ export function withMappedVertices<A, B>(
   mapped: readonly B[],
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
-  return fromIndexedEdges(mapped, positionEdges(state), targetOrder)
+  const { vertices, positions } = normalize(mapped, targetOrder)
+  // An order-preserving injection keeps every position, so the successor lists carry over.
+  if (positions.every((position, index) => position === index)) {
+    return fromPositions(targetOrder, vertices, state.successors)
+  }
+  const outgoing = vertices.map(() => new Set<number>())
+  addEdges(outgoing, state, positions)
+  return fromOutgoing(targetOrder, vertices, outgoing)
 }
 
 // ##############################
@@ -291,10 +299,4 @@ function mergeVertices<A>(left: readonly A[], right: readonly A[], compare: Orde
     if (takeRight) rightPositions[r++] = vertices.length - 1
   }
   return { vertices, leftPositions, rightPositions }
-}
-
-function addEdges<A>(outgoing: Set<number>[], state: State<A>, positions: readonly number[]) {
-  for (const [source, targets] of state.successors.entries()) {
-    for (const target of targets) outgoing[positions[source]!]!.add(positions[target]!)
-  }
 }
