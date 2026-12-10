@@ -261,14 +261,14 @@ export function induce<A>(
 // Reshaping
 // ##############################
 
-/** Keeps the vertex list, and so every vertex's position, unchanged. */
+/** alga's `transpose`. Keeps the vertex list, and so every vertex's position, unchanged. */
 export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   const state = stateOf(graph)
   return fromPositions(state.order, state.vertices, state.predecessors)
 }
 
 /**
- * Calls the callback once per vertex, in source comparator order.
+ * alga's `gmap`. Calls the callback once per vertex, in source comparator order.
  *
  * When mapped values compare equal under `targetOrder`, the first one
  * represents the merged vertex. Merging can create cycles.
