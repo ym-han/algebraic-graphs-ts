@@ -53,7 +53,7 @@ function expectCycle<A>(graph: Graph.DirectedGraph<A>, failure: Dag.CycleDetecte
     expect(Graph.hasEdge(graph, value, cycle[(index + 1) % cycle.length]!)).toBe(true)
     expect(compare(cycle[0], value)).toBeLessThanOrEqual(index === 0 ? 0 : -1)
   }
-  const sorted = [...cycle].sort(compare)
+  const sorted = cycle.toSorted(compare)
   for (let index = 1; index < sorted.length; index++) {
     expect(compare(sorted[index - 1]!, sorted[index]!)).toBeLessThan(0)
   }

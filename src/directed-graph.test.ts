@@ -371,8 +371,8 @@ describe('directed topology', () => {
         Graph.equals(
           fromRelation(left),
           Graph.fromVerticesAndEdges(
-            [...left.vertices].reverse(),
-            [...left.edges].reverse(),
+            left.vertices.toReversed(),
+            left.edges.toReversed(),
             Order.Number,
           ),
           Order.Number,

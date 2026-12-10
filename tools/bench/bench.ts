@@ -165,7 +165,7 @@ await Effect.runPromise(
   ),
 )
 
-const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1]!
+const median = (values: number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!
 const rows = new Map<string, { durations: number[]; retained: number[] }>()
 for (const span of spans) {
   if (span.status._tag !== 'Ended') continue
