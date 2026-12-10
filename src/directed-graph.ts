@@ -13,6 +13,7 @@ import {
   stateOf,
   withMappedVertices,
   type DirectedGraph,
+  type State,
 } from './internal/topology.js'
 
 export type { DirectedGraph } from './internal/topology.js'
@@ -64,10 +65,13 @@ export function fromVerticesAndEdges<A>(
   edges: Iterable<readonly [A, A]>,
   compare: Order.Order<A>,
 ): DirectedGraph<A> {
+  // Layout: explicit vertices, then each edge's source and target
   const values = [...vertices]
   const firstEndpoint = values.length
   for (const [source, target] of edges) values.push(source, target)
   const { builder, positions } = EdgeBuilder.normalizing(values, compare)
+
+  // Add edges; positions[i] is the position of values[i]
   for (let index = firstEndpoint; index < values.length; index += 2) {
     builder.add(positions[index]!, positions[index + 1]!)
   }
@@ -335,7 +339,7 @@ export function equals<A>(
  * A graph built under `compare` itself is already sorted and distinct under it, so it needs
  * no re-sort.
  */
-function interpretedUnder<A>(graph: DirectedGraph<A>, compare: Order.Order<A>) {
+function interpretedUnder<A>(graph: DirectedGraph<A>, compare: Order.Order<A>): State<A> {
   return order(graph) === compare
     ? stateOf(graph)
     : stateOf(mapVertices(graph, (value) => value, compare))

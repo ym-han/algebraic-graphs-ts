@@ -33,7 +33,7 @@ class State<A> {
     readonly vertices: readonly A[],
     readonly successors: readonly (readonly number[])[],
   ) {
-    // Private memo fields stay writable; freezing still seals the public views.
+    // Freezing leaves #private fields writable, so the caches can still be filled.
     Object.freeze(this)
   }
 
@@ -142,11 +142,6 @@ export function fromPositions<A>(
   )
 }
 
-/** Swaps the adjacency lists, sharing them with `graph`, so reversing copies nothing. */
-export function reversedGraph<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
-  return new GraphValue(stateOf(graph).reversed())
-}
-
 // ##############################
 // Edge building
 // ##############################
@@ -189,7 +184,7 @@ export class EdgeBuilder<A> {
   }
 
   /** Every source to every target. */
-  connectAll(sources: Iterable<number>, targets: Iterable<number>): void {
+  connectAll(sources: Iterable<number>, targets: ReadonlySet<number> | readonly number[]): void {
     for (const source of sources) {
       const row = this.#outgoing[source]!
       for (const target of targets) row.add(target)
@@ -268,6 +263,15 @@ export function withMappedVertices<A, B>(
 }
 
 // ##############################
+// Reversal
+// ##############################
+
+/** Swaps the adjacency lists, sharing them with `graph` rather than copying. */
+export function reversedGraph<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
+  return new GraphValue(stateOf(graph).reversed())
+}
+
+// ##############################
 // Combination
 // ##############################
 
@@ -321,18 +325,23 @@ function mergeVertices<A>(left: readonly A[], right: readonly A[], compare: Orde
   const vertices: A[] = []
   const leftPositions: number[] = []
   const rightPositions: number[] = []
-  let l = 0
-  let r = 0
-  while (l < left.length || r < right.length) {
+  let leftIndex = 0
+  let rightIndex = 0
+  while (leftIndex < left.length || rightIndex < right.length) {
     // An exhausted list orders after everything.
-    const ordering = l === left.length ? 1 : r === right.length ? -1 : compare(left[l]!, right[r]!)
-    // As in `normalize`, only 0 is a tie. Taking left on anything else not positive (such as
-    // NaN from an unlawful comparator) means the merge always advances.
+    const ordering =
+      leftIndex === left.length
+        ? 1
+        : rightIndex === right.length
+          ? -1
+          : compare(left[leftIndex]!, right[rightIndex]!)
+    // Only 0 is a tie, as in `normalize`. Any other non-positive result, including NaN from an
+    // unlawful comparator, takes left, so the merge always advances.
     const takeLeft = !(ordering > 0)
     const takeRight = ordering >= 0
-    vertices.push(takeLeft ? left[l]! : right[r]!)
-    if (takeLeft) leftPositions[l++] = vertices.length - 1
-    if (takeRight) rightPositions[r++] = vertices.length - 1
+    const position = vertices.push(takeLeft ? left[leftIndex]! : right[rightIndex]!) - 1
+    if (takeLeft) leftPositions[leftIndex++] = position
+    if (takeRight) rightPositions[rightIndex++] = position
   }
   return { vertices, leftPositions, rightPositions }
 }
