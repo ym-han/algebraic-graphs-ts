@@ -207,9 +207,9 @@ export function fromIndexedEdges<A>(
   return fromOutgoing(order, vertices, outgoing)
 }
 
-function* positionEdges<A>(state: State<A>, offset = 0): Generator<readonly [number, number]> {
+function* positionEdges<A>(state: State<A>): Generator<readonly [number, number]> {
   for (const [source, targets] of state.successors.entries()) {
-    for (const target of targets) yield [offset + source, offset + target]
+    for (const target of targets) yield [source, target]
   }
 }
 
@@ -249,24 +249,52 @@ export function combine<A>(
     throw new TypeError('Graph composition requires the same Order function on both operands')
   }
 
-  // Edges in index space: left, right shifted by `offset`, then left-to-right connections
-  const offset = leftState.vertices.length
-  function* edges(): Generator<readonly [number, number]> {
-    yield* positionEdges(leftState)
-    yield* positionEdges(rightState, offset)
-    if (addConnections) {
-      for (let source = 0; source < offset; source++) {
-        for (let target = 0; target < rightState.vertices.length; target++) {
-          yield [source, offset + target]
-        }
-      }
-    }
-  }
-
-  // Left vertices come first, so left representatives win.
-  return fromIndexedEdges<A>(
-    [...leftState.vertices, ...rightState.vertices],
-    edges(),
+  // Merge the sorted vertex lists; on ties the left representative wins
+  const { vertices, leftPositions, rightPositions } = mergeVertices(
+    leftState.vertices,
+    rightState.vertices,
     leftState.order,
   )
+
+  // Re-index both operands' edges, then add left-to-right connections
+  const outgoing = vertices.map(() => new Set<number>())
+  addEdges(outgoing, leftState, leftPositions)
+  addEdges(outgoing, rightState, rightPositions)
+  if (addConnections) {
+    for (const source of leftPositions) {
+      for (const target of rightPositions) outgoing[source]!.add(target)
+    }
+  }
+  return fromOutgoing(leftState.order, vertices, outgoing)
+}
+
+/**
+ * Both lists must be sorted and distinct under `compare`; on ties `left`'s value is kept.
+ * A linear merge, rather than sorting the concatenation, since both are already sorted.
+ * `leftPositions[i]` is the merged position of `left[i]`, and likewise for `right`.
+ */
+function mergeVertices<A>(left: readonly A[], right: readonly A[], compare: Order.Order<A>) {
+  const vertices: A[] = []
+  const leftPositions: number[] = []
+  const rightPositions: number[] = []
+  let l = 0
+  let r = 0
+  while (l < left.length || r < right.length) {
+    // An exhausted list orders after everything.
+    const ordering = l === left.length ? 1 : r === right.length ? -1 : compare(left[l]!, right[r]!)
+    // As in `normalize`, only 0 is a tie. Taking left on anything else not positive (such as
+    // NaN from an unlawful comparator) means the merge always advances.
+    const takeLeft = !(ordering > 0)
+    const takeRight = ordering >= 0
+    vertices.push(takeLeft ? left[l]! : right[r]!)
+    if (takeLeft) leftPositions[l++] = vertices.length - 1
+    if (takeRight) rightPositions[r++] = vertices.length - 1
+  }
+  return { vertices, leftPositions, rightPositions }
+}
+
+function addEdges<A>(outgoing: Set<number>[], state: State<A>, positions: readonly number[]) {
+  for (const [source, targets] of state.successors.entries()) {
+    for (const target of targets) outgoing[positions[source]!]!.add(positions[target]!)
+  }
 }
