@@ -318,8 +318,8 @@ export function equals<A>(
   right: DirectedGraph<A>,
   compare: Order.Order<A>,
 ): boolean {
-  const normalizedLeft = stateOf(mapVertices(left, (value) => value, compare))
-  const normalizedRight = stateOf(mapVertices(right, (value) => value, compare))
+  const normalizedLeft = interpretedUnder(left, compare)
+  const normalizedRight = interpretedUnder(right, compare)
   // With aligned vertex lists, equal successor positions mean equal edges.
   return (
     normalizedLeft.vertices.length === normalizedRight.vertices.length &&
@@ -333,4 +333,14 @@ export function equals<A>(
       )
     })
   )
+}
+
+/**
+ * A graph built under `compare` itself is already sorted and distinct under it, so it needs
+ * no re-sort.
+ */
+function interpretedUnder<A>(graph: DirectedGraph<A>, compare: Order.Order<A>) {
+  return order(graph) === compare
+    ? stateOf(graph)
+    : stateOf(mapVertices(graph, (value) => value, compare))
 }
