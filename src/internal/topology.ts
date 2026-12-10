@@ -99,11 +99,11 @@ class GraphValue<A> implements DirectedGraph<A> {
   }
 
   overlay(other: DirectedGraph<A>): DirectedGraph<A> {
-    return combine(this, other, false)
+    return combine(this, other, noConnections)
   }
 
   connect(other: DirectedGraph<A>): DirectedGraph<A> {
-    return combine(this, other, true)
+    return combine(this, other, leftToRight)
   }
 
   static state<A>(graph: DirectedGraph<A>): State<A> {
@@ -242,10 +242,30 @@ export function withMappedVertices<A, B>(
 // Combination
 // ##############################
 
+/**
+ * Adds edges between the operands of a combination, given the merged positions of the left
+ * and right vertices.
+ */
+export type Connections = (
+  outgoing: Set<number>[],
+  left: readonly number[],
+  right: readonly number[],
+) => void
+
+/** `overlay`: no edges beyond the operands' own. */
+export const noConnections: Connections = () => {}
+
+/** `connect`: every left vertex to every right vertex. */
+export const leftToRight: Connections = (outgoing, left, right) => {
+  for (const source of left) {
+    for (const target of right) outgoing[source]!.add(target)
+  }
+}
+
 export function combine<A>(
   left: DirectedGraph<A>,
   right: DirectedGraph<A>,
-  addConnections: boolean,
+  connections: Connections,
 ): DirectedGraph<A> {
   const leftState = stateOf(left)
   const rightState = stateOf(right)
@@ -264,15 +284,11 @@ export function combine<A>(
     leftState.order,
   )
 
-  // Re-index both operands' edges, then add left-to-right connections
+  // Re-index both operands' edges, then add the connections between them
   const outgoing = vertices.map(() => new Set<number>())
   addEdges(outgoing, leftState, leftPositions)
   addEdges(outgoing, rightState, rightPositions)
-  if (addConnections) {
-    for (const source of leftPositions) {
-      for (const target of rightPositions) outgoing[source]!.add(target)
-    }
-  }
+  connections(outgoing, leftPositions, rightPositions)
   return fromOutgoing(leftState.order, vertices, outgoing)
 }
 

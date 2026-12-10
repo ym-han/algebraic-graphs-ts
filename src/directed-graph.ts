@@ -8,6 +8,8 @@ import {
   fromIndexedEdges,
   fromOutgoing,
   fromPositions,
+  leftToRight,
+  noConnections,
   normalize,
   reversedGraph,
   stateOf,
@@ -43,7 +45,7 @@ export function empty<A>(compare: Order.Order<A>): DirectedGraph<A> {
  * Throws TypeError if the operands carry different comparator function objects.
  */
 export function overlay<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
-  return combine(left, right, false)
+  return combine(left, right, noConnections)
 }
 
 /**
@@ -51,7 +53,7 @@ export function overlay<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): Dir
  * Throws TypeError if the operands carry different comparator function objects.
  */
 export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
-  return combine(left, right, true)
+  return combine(left, right, leftToRight)
 }
 
 // ##############################
