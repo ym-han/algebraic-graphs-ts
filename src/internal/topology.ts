@@ -172,17 +172,19 @@ export function normalize<A>(
   values: readonly A[],
   compare: Order.Order<A>,
 ): { vertices: A[]; positions: number[] } {
-  // Stable sorting keeps encounter order among equivalent values.
-  // Wrap values so native sort does not special-case undefined vertices.
+  // Stable sorting of indices keeps encounter order among equivalent values, without a
+  // wrapper object per value.
+  // Possible optimization: collapse Object.is-identical values before sorting, since a lawful
+  // order equates them. That sped up edge-list construction 1.5-2x on repeated primitives, but
+  // needs a third phase and care with -0, which Map conflates with +0.
   const sorted = values
-    .map((value, index) => ({ value, index }))
-    .sort((left, right) => compare(left.value, right.value))
+    .map((_, index) => index)
+    .sort((left, right) => compare(values[left]!, values[right]!))
   const vertices: A[] = []
   const positions: number[] = Array.from({ length: values.length }, () => 0)
-  let representative: { readonly value: A } | undefined
-  for (const { value, index } of sorted) {
-    if (representative === undefined || compare(representative.value, value) !== 0) {
-      representative = { value }
+  for (const index of sorted) {
+    const value = values[index]!
+    if (vertices.length === 0 || compare(vertices[vertices.length - 1]!, value) !== 0) {
       vertices.push(value)
     }
     positions[index] = vertices.length - 1
