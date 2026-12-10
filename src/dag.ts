@@ -4,7 +4,7 @@ import * as Directed from './directed-graph.js'
 import { MinHeap } from './internal/min-heap.js'
 import { stateOf, withMappedVertices, type State } from './internal/topology.js'
 
-const state: unique symbol = Symbol('Dag')
+declare const DagTypeId: unique symbol
 
 // #######################################
 // TYPES
@@ -12,11 +12,7 @@ const state: unique symbol = Symbol('Dag')
 
 /** An immutable graph with a previously established topological order. */
 export interface Dag<A> {
-  readonly [state]: {
-    readonly graph: Directed.DirectedGraph<A>
-    /** Computed on first request and then reused. */
-    readonly topological: () => ReadonlyArray<A>
-  }
+  readonly [DagTypeId]: (value: A) => A
 }
 
 export interface CycleDetected<A> {
@@ -36,15 +32,28 @@ export interface CycleDetected<A> {
 // Trusted wrapper
 // ##############################
 
-/** Trusts that `graph` is acyclic. */
+class DagValue<A> implements Dag<A> {
+  declare readonly [DagTypeId]: (value: A) => A
+  #topological: ReadonlyArray<A> | undefined
+
+  /** Trusts that `graph` is acyclic. */
+  constructor(readonly graph: Directed.DirectedGraph<A>) {
+    // Freezing leaves #private fields writable, so the cache can still be filled.
+    Object.freeze(this)
+  }
+
+  /** Computed on first request and then reused. */
+  get topological(): ReadonlyArray<A> {
+    return (this.#topological ??= smallestTopologicalOrder(stateOf(this.graph)))
+  }
+}
+
 function validated<A>(graph: Directed.DirectedGraph<A>): Dag<A> {
-  let topological: ReadonlyArray<A> | undefined
-  return Object.freeze({
-    [state]: Object.freeze({
-      graph,
-      topological: () => (topological ??= smallestTopologicalOrder(stateOf(graph))),
-    }),
-  })
+  return new DagValue(graph)
+}
+
+function valueOf<A>(dag: Dag<A>): DagValue<A> {
+  return dag as DagValue<A>
 }
 
 /**
@@ -151,7 +160,7 @@ export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
 
 /** Share the immutable topology without weakening the original value. */
 export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
-  return dag[state].graph
+  return valueOf(dag).graph
 }
 
 /**
@@ -165,7 +174,7 @@ export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
 // unspecified order would let induce/reverse reuse the parent's order and avoid the heap, but
 // callers tend to depend on whatever order is returned, and equal graphs could then disagree.
 export function topologicalOrder<A>(dag: Dag<A>): ReadonlyArray<A> {
-  return dag[state].topological()
+  return valueOf(dag).topological
 }
 
 export function sources<A>(dag: Dag<A>): ReadonlyArray<A> {
