@@ -152,15 +152,18 @@ export function fromPositions<A>(
  * is created together with the positions it accepts.
  */
 export class EdgeBuilder<A> {
-  readonly #outgoing: Set<number>[]
+  #outgoing: Set<number>[] | undefined
 
   private constructor(
     readonly order: Order.Order<A>,
     readonly vertices: readonly A[],
-  ) {
+  ) {}
+
+  /** Allocated on first use, so a builder read only for its vertices costs nothing. */
+  #rows(): Set<number>[] {
     // Sets drop duplicates as edges arrive, so memory tracks distinct edges even when an
     // expression repeats them.
-    this.#outgoing = vertices.map(() => new Set())
+    return (this.#outgoing ??= this.vertices.map(() => new Set()))
   }
 
   /** `positions[i]` is the position of `values[i]`; first representatives win. */
@@ -180,21 +183,23 @@ export class EdgeBuilder<A> {
   }
 
   add(source: number, target: number): void {
-    this.#outgoing[source]!.add(target)
+    this.#rows()[source]!.add(target)
   }
 
   /** Every source to every target. */
   connectAll(sources: Iterable<number>, targets: ReadonlySet<number> | readonly number[]): void {
+    const rows = this.#rows()
     for (const source of sources) {
-      const row = this.#outgoing[source]!
+      const row = rows[source]!
       for (const target of targets) row.add(target)
     }
   }
 
   /** Each edge in successor `rows`, renumbering position `i` to `positions[i]`. */
   addRenumbered(rows: readonly (readonly number[])[], positions: readonly number[]): void {
+    const outgoing = this.#rows()
     for (const [source, targets] of rows.entries()) {
-      const row = this.#outgoing[positions[source]!]!
+      const row = outgoing[positions[source]!]!
       for (const target of targets) row.add(positions[target]!)
     }
   }
@@ -203,7 +208,7 @@ export class EdgeBuilder<A> {
     return fromPositions(
       this.order,
       this.vertices,
-      this.#outgoing.map((targets) => [...targets].sort((left, right) => left - right)),
+      this.#rows().map((targets) => [...targets].sort((left, right) => left - right)),
     )
   }
 }
