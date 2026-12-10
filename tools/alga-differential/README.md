@@ -21,7 +21,7 @@ reproduce, then read the case from `cases.jsonl` in the work directory.
 
 ## What runs where
 
-1. `generate.ts` samples cases with fast-check from a printable seed and writes each one twice,
+1. `generate.ts` draws cases with Hegel from a printable seed and writes each one twice,
    line for line: `cases.jsonl` for TypeScript and `cases.hs.txt` as Haskell `read` syntax. A case
    is an expression (empty, vertex, overlay, connect over small integers), a set of kept vertices
    for `induce`, and a lookup table for `gmap`. Half the expressions use few labels, so they repeat

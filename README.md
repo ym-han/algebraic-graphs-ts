@@ -74,8 +74,4 @@ pnpm check   # typecheck, lint, tests, formatting, unused-dependency check
 pnpm build   # ESM and declarations into dist/
 ```
 
-The tests check generated graphs with fast-check against an independent set-based model, under several vertex identities, and adapt the relevant alga laws. Property failures print a seed and path; replay one with:
-
-```sh
-FC_SEED=123 FC_PATH='0:1' pnpm exec vitest run src/graph-properties.test.ts -t 'test name'
-```
+The tests check generated graphs with [Hegel](https://hegel.dev/typescript) against an independent set-based model, under several vertex identities, and adapt the relevant alga laws. A property failure prints its shrunk draws and a `reproduceFailure` blob; Hegel also saves it under `.hegel/` and replays it first on the next local run.

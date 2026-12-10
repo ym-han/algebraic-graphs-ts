@@ -46,9 +46,9 @@
     "ts-pattern": "^5.9.0"
   },
   "devDependencies": {
+    "@hegeldev/hegel": "0.6.5",
     "@types/node": "^24.19.0",
     "effect": "4.0.0",
-    "fast-check": "4.10.2",
     "knip": "6.39.0",
     "oxfmt": "0.71.0",
     "oxlint": "1.86.0",

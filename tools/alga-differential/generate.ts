@@ -5,29 +5,28 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import fc from 'fast-check'
+import * as hegel from '@hegeldev/hegel'
+import * as gs from '@hegeldev/hegel/generators'
 import { toHaskell, type Case, type Syntax } from './cases.js'
 
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, index) => from + index)
 
 // Leaves are rarer than operators below the root, so most expressions are not trivial.
-function syntax(depth: number, label: fc.Arbitrary<number>): fc.Arbitrary<Syntax> {
-  const leaf = fc.oneof(
-    fc.constant<Syntax>(['e']),
-    label.map((value): Syntax => ['v', value]),
-  )
-  if (depth === 0) return leaf
-  const children = fc.tuple(syntax(depth - 1, label), syntax(depth - 1, label))
-  return fc.oneof(
-    { arbitrary: leaf, weight: 1 },
-    { arbitrary: children.map(([left, right]): Syntax => ['o', left, right]), weight: 2 },
-    { arbitrary: children.map(([left, right]): Syntax => ['c', left, right]), weight: 2 },
-  )
-}
+const syntax = (
+  depth: number,
+  label: gs.PrintableGenerator<number>,
+): gs.PrintableGenerator<Syntax> =>
+  gs.composite((tc) => {
+    const kind = tc.draw(gs.integers({ minValue: 0, maxValue: depth === 0 ? 1 : 9 }))
+    if (kind === 0) return ['e']
+    if (kind === 1) return ['v', tc.draw(label)]
+    const child = syntax(depth - 1, label)
+    return [kind < 6 ? 'o' : 'c', tc.draw(child), tc.draw(child)]
+  })
 
 /** Few labels, so vertices repeat and connects often close cycles. */
-const free = syntax(6, fc.constantFrom(...range(-5, 5)))
+const free = syntax(6, gs.sampledFrom(range(-5, 5)))
 
 function relabel(node: Syntax, labels: readonly number[], next = { leaf: 0 }): Syntax {
   switch (node[0]) {
@@ -48,22 +47,20 @@ const leafCount = (node: Syntax): number =>
  * Always acyclic: with distinct leaves every connect points rightwards in leaf order, and so
  * do the extra edges. Labels are shuffled, so numeric order is unrelated to that leaf order.
  */
-const acyclic: fc.Arbitrary<Syntax> = syntax(5, fc.constant(0)).chain((shape) => {
+const acyclic = gs.composite((tc): Syntax => {
+  const shape = tc.draw(syntax(5, gs.just(0)))
   const leaves = leafCount(shape)
-  if (leaves === 0) return fc.constant(shape)
-  const position = fc.nat(leaves - 1)
-  return fc
-    .tuple(
-      fc.shuffledSubarray(range(-20, 43), { minLength: leaves, maxLength: leaves }),
-      fc.array(fc.tuple(position, position), { maxLength: leaves }),
-    )
-    .map(([labels, extra]) =>
-      extra
-        .filter(([from, to]) => from < to)
-        .reduce<Syntax>(
-          (graph, [from, to]) => ['o', graph, ['c', ['v', labels[from]!], ['v', labels[to]!]]],
-          relabel(shape, labels),
-        ),
+  if (leaves === 0) return shape
+  const labels = tc.draw(
+    gs.samples(range(-20, 43), { minSize: leaves, maxSize: leaves, replacement: false }),
+  )
+  const position = gs.integers({ minValue: 0, maxValue: leaves - 1 })
+  return tc
+    .draw(gs.arrays(gs.tuples(position, position), { maxSize: leaves }))
+    .filter(([from, to]) => from < to)
+    .reduce<Syntax>(
+      (graph, [from, to]) => ['o', graph, ['c', ['v', labels[from]!], ['v', labels[to]!]]],
+      relabel(shape, labels),
     )
 })
 
@@ -74,20 +71,28 @@ function labelsOf(node: Syntax): number[] {
 }
 
 // gmap images are drawn from the case's own labels, so they merge vertices at a natural rate.
-const testCase: fc.Arbitrary<Case> = fc.oneof(free, acyclic).chain((expression) => {
+const testCase = gs.composite((tc): Case => {
+  const expression = tc.draw(gs.oneOf(free, acyclic))
   const labels = [...new Set(labelsOf(expression))].sort((a, b) => a - b)
-  const image = labels.length === 0 ? fc.constant(0) : fc.constantFrom(...labels)
-  return fc.record({
-    expression: fc.constant(expression),
-    kept: fc.subarray(labels),
-    table: fc.tuple(...labels.map((value) => image.map((to): [number, number] => [value, to]))),
-  })
+  return {
+    expression,
+    kept: tc.draw(gs.subsequences(labels)),
+    table: labels.map((value) => [value, tc.draw(gs.sampledFrom(labels))]),
+  }
 })
 
 const [outDir, count = '2000', seed = String(Date.now() % 2 ** 31)] = process.argv.slice(2)
 if (outDir === undefined) throw new Error('usage: generate <out-dir> [count] [seed]')
 
-const cases = fc.sample(testCase, { numRuns: Number(count), seed: Number(seed) })
+// Hegel has no sampling call, so collect the draws of a passing run; a fixed seed and no
+// failure database make it reproducible.
+const cases: Case[] = []
+hegel.test((tc) => void cases.push(tc.draw(testCase)), {
+  testCases: Number(count),
+  seed: BigInt(seed),
+  database: hegel.Database.disabled,
+  phases: [hegel.Phase.Generate],
+})
 writeFileSync(
   join(outDir, 'cases.jsonl'),
   cases.map((each) => JSON.stringify(each)).join('\n') + '\n',

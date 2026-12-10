@@ -1,0 +1,3 @@
+# koffi ships prebuilt binaries for Hegel; its install script only rebuilds them.
+allowBuilds:
+  koffi: false

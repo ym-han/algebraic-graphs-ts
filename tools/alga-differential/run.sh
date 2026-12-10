@@ -14,7 +14,7 @@ export PATH="$HOME/.ghcup/bin:$PATH"
 [[ -d "$alga/src/Algebra/Graph" ]] || { echo "alga source not found at $alga (set ALGA_DIR)" >&2; exit 2; }
 mkdir -p "$work/js" "$work/ghc"
 
-# Compiled JS resolves `effect` and `fast-check` through this symlink.
+# Compiled JS resolves `effect` and Hegel through this symlink.
 ln -sfn "$repo/node_modules" "$work/js/node_modules"
 echo '{ "type": "module" }' > "$work/js/package.json"
 "$repo/node_modules/.bin/tsc" -p "$here/tsconfig.json" --outDir "$work/js"
