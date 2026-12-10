@@ -39,6 +39,7 @@
     "format:check": "oxfmt --check .",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm format:check && pnpm knip",
     "differential": "tools/alga-differential/run.sh",
+    "bench": "tools/bench/run.sh",
     "knip": "knip",
     "test": "vitest run"
   },
