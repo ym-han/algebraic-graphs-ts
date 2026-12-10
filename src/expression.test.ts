@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as Expr from './expression.js'
+import { evaluate, mappedRelation, meaning, relation, topology } from './test-support/model.js'
+import {
+  drawFunction,
+  expression,
+  expressions,
+  label,
+  property,
+} from './test-support/generators.js'
 
 const render = (expression: Expr.Expr<number>): string =>
   Expr.fold(expression, {
@@ -111,6 +119,18 @@ describe('expression interpretation', () => {
         sum,
       ),
     ).toBe(total + size)
+  })
+
+  it('maps and substitutes arbitrary expressions, including disappearing and merging vertices', () => {
+    property((tc) => {
+      const node = tc.draw(expression, 'node')
+      const f = drawFunction(tc, label, 'f')
+      const substitute = drawFunction(tc, expressions(2), 'substitute')
+      expect(topology(evaluate(Expr.map(node, f)))).toEqual(mappedRelation(meaning(node), f))
+      expect(topology(evaluate(Expr.flatMap(node, substitute)))).toEqual(meaning(node, substitute))
+      expect(topology(evaluate(Expr.flatMap(node, Expr.vertex)))).toEqual(meaning(node))
+      expect(topology(evaluate(Expr.flatMap(node, () => Expr.empty())))).toEqual(relation([], []))
+    })
   })
 })
 

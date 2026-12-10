@@ -1,0 +1,222 @@
+/** The independent set-based model and the expectations that compare the library against it. */
+import { Order, Result } from 'effect'
+import { expect } from 'vitest'
+import type * as Algebra from '../algebra.js'
+import * as Dag from '../dag.js'
+import * as Expr from '../expression.js'
+import * as Graph from '../directed-graph.js'
+
+export const directAlgebra = <A>(
+  order: Order.Order<A>,
+): Algebra.Algebra<A, Graph.DirectedGraph<A>> => ({
+  empty: () => Graph.empty(order),
+  vertex: Graph.vertex(order),
+  overlay: (left, right) => left.overlay(right),
+  connect: (left, right) => left.connect(right),
+})
+export const direct = directAlgebra(Order.Number)
+
+export type Relation = { vertices: number[]; edges: [number, number][] }
+
+// Independent finite-set model: no production folds, graph equality or adjacency helpers.
+export function relation(
+  vertices: readonly number[],
+  edges: ReadonlyArray<readonly [number, number]>,
+): Relation {
+  return {
+    vertices: [...new Set([...vertices, ...edges.flat()])].sort((a, b) => a - b),
+    edges: edges
+      .filter(([a, b], index) => edges.findIndex(([x, y]) => a === x && b === y) === index)
+      .map(([a, b]): [number, number] => [a, b])
+      .sort(([a, b], [x, y]) => a - x || b - y),
+  }
+}
+
+export function meaning(
+  node: Expr.Expr<number>,
+  substitute = (value: number): Expr.Expr<number> => Expr.vertex(value),
+): Relation {
+  function visit(current: Expr.Expr<number>, replace: boolean): Relation {
+    switch (current._tag) {
+      case 'Empty':
+        return relation([], [])
+      case 'Vertex':
+        return replace ? visit(substitute(current.value), false) : relation([current.value], [])
+      case 'Overlay': {
+        const left = visit(current.left, replace)
+        const right = visit(current.right, replace)
+        return relation([...left.vertices, ...right.vertices], [...left.edges, ...right.edges])
+      }
+      case 'Connect': {
+        const left = visit(current.from, replace)
+        const right = visit(current.to, replace)
+        return relation(
+          [...left.vertices, ...right.vertices],
+          [
+            ...left.edges,
+            ...right.edges,
+            ...left.vertices.flatMap((source) =>
+              right.vertices.map((target): [number, number] => [source, target]),
+            ),
+          ],
+        )
+      }
+    }
+  }
+  return visit(node, true)
+}
+// Vertex occurrences in left-to-right syntax order, which decides representatives.
+export function occurrences<A>(node: Expr.Expr<A>): A[] {
+  switch (node._tag) {
+    case 'Empty':
+      return []
+    case 'Vertex':
+      return [node.value]
+    case 'Overlay':
+      return [...occurrences(node.left), ...occurrences(node.right)]
+    case 'Connect':
+      return [...occurrences(node.from), ...occurrences(node.to)]
+  }
+}
+
+// The model's representative for each key: the first value in encounter order.
+export function representatives<A, K>(values: Iterable<A>, key: (value: A) => K): Map<K, A> {
+  const first = new Map<K, A>()
+  for (const value of values) if (!first.has(key(value))) first.set(key(value), value)
+  return first
+}
+
+// Each occurrence is a distinct object, so representatives are checked by reference;
+// `occurrence` only makes shrunk counterexamples readable.
+export type Tagged = { id: number; occurrence: number }
+export const byId = Order.mapInput(Order.Number, (value: { id: number }) => value.id)
+
+export function expectRepresentatives(values: Iterable<Tagged>, first: Map<number, Tagged>) {
+  for (const value of values) expect(value).toBe(first.get(value.id))
+}
+
+// A merged target vertex is the image of the first source vertex in comparator order.
+export function expectFirstSources(
+  targets: Iterable<{ id: number; source: Tagged }>,
+  sources: readonly Tagged[],
+  f: (id: number) => number,
+) {
+  const first = representatives(sources, ({ id }) => f(id))
+  for (const target of targets) expect(target.source).toBe(first.get(target.id))
+}
+
+// Run an operation with a recording callback that must see each vertex once, in comparator order.
+export function expectCallsInOrder<B, R>(
+  vertices: readonly Tagged[],
+  callback: (value: Tagged) => B,
+  run: (callback: (value: Tagged) => B) => R,
+): R {
+  const calls: Tagged[] = []
+  const result = run((value) => {
+    calls.push(value)
+    return callback(value)
+  })
+  expect(calls).toHaveLength(vertices.length)
+  calls.forEach((value, index) => expect(value).toBe(vertices[index]))
+  return result
+}
+
+// Under a keyed identity, the model works on keys: labels with equal keys denote one vertex.
+const identity = (value: number) => value
+export function topology<A>(graph: Graph.DirectedGraph<A>): {
+  vertices: readonly A[]
+  edges: readonly (readonly [A, A])[]
+}
+export function topology<A, K>(
+  graph: Graph.DirectedGraph<A>,
+  key: (value: A) => K,
+): { vertices: K[]; edges: [K, K][] }
+export function topology<A>(graph: Graph.DirectedGraph<A>, key?: (value: A) => unknown) {
+  if (key === undefined) return { vertices: Graph.vertexList(graph), edges: Graph.edgeList(graph) }
+  return {
+    vertices: Graph.vertexList(graph).map(key),
+    edges: Graph.edgeList(graph).map(([source, target]) => [key(source), key(target)]),
+  }
+}
+export const evaluate = (node: Expr.Expr<number>) => Graph.evaluate(node, Order.Number)
+export const mappedRelation = (graph: Relation, f: (value: number) => number) =>
+  relation(
+    graph.vertices.map((value) => f(value)),
+    graph.edges.map(([source, target]) => [f(source), f(target)]),
+  )
+
+export function expectQueries(graph: Graph.DirectedGraph<number>, expected: Relation) {
+  expect(topology(graph)).toEqual(expected)
+  for (const value of [...expected.vertices, 100]) {
+    expect(Graph.hasVertex(graph, value)).toBe(expected.vertices.includes(value))
+    expect(Graph.successors(graph, value)).toEqual(
+      expected.edges.filter(([source]) => source === value).map(([, target]) => target),
+    )
+    expect(Graph.predecessors(graph, value)).toEqual(
+      expected.edges.filter(([, target]) => target === value).map(([source]) => source),
+    )
+    for (const target of [...expected.vertices, 100]) {
+      expect(Graph.hasEdge(graph, value, target)).toBe(
+        expected.edges.some(([a, b]) => a === value && b === target),
+      )
+    }
+  }
+}
+
+// Reachability closure, independent of the library's DFS and the existing permutation oracle.
+function isAcyclic(graph: Relation): boolean {
+  const reach = graph.vertices.map((source) =>
+    graph.vertices.map((target) => graph.edges.some(([a, b]) => a === source && b === target)),
+  )
+  for (let via = 0; via < reach.length; via++) {
+    for (let source = 0; source < reach.length; source++) {
+      for (let target = 0; target < reach.length; target++) {
+        reach[source]![target] ||= reach[source]![via]! && reach[via]![target]!
+      }
+    }
+  }
+  return reach.every((row, index) => !row[index])
+}
+
+/** Repeatedly place the smallest vertex whose predecessors are all placed. */
+function smallestOrder({ vertices, edges }: Relation): number[] {
+  const placed: number[] = []
+  const unplaced = [...vertices]
+  while (unplaced.length > 0) {
+    const index = unplaced.findIndex((value) =>
+      edges.every(([source, target]) => target !== value || placed.includes(source)),
+    )
+    placed.push(...unplaced.splice(index, 1))
+  }
+  return placed
+}
+
+export function expectDagResult(
+  result: Result.Result<Dag.Dag<number>, Dag.CycleDetected<number>>,
+  expected: Relation,
+  key = identity,
+) {
+  expect(Result.isSuccess(result)).toBe(isAcyclic(expected))
+  if (Result.isSuccess(result)) {
+    expect(topology(Dag.toDirected(result.success), key)).toEqual(expected)
+    expect(Dag.topologicalOrder(result.success).map(key)).toEqual(smallestOrder(expected))
+    expect(Dag.sources(result.success).map(key)).toEqual(
+      expected.vertices.filter((value) => !expected.edges.some(([, target]) => target === value)),
+    )
+    expect(Dag.sinks(result.success).map(key)).toEqual(
+      expected.vertices.filter((value) => !expected.edges.some(([source]) => source === value)),
+    )
+  } else {
+    expect(result.failure._tag).toBe('CycleDetected')
+    // A simple cycle, closed by its last-to-first edge, starting at its smallest vertex
+    const cycle = result.failure.cycle.map(key)
+    expect(new Set(cycle).size).toBe(cycle.length)
+    expect(cycle[0]).toBe(Math.min(...cycle))
+    for (const [index, source] of cycle.entries()) {
+      const target = cycle[(index + 1) % cycle.length]
+      expect(expected.edges.some(([a, b]) => a === source && b === target)).toBe(true)
+    }
+  }
+}
+export const fromRelation = (value: Relation) =>
+  Graph.fromVerticesAndEdges(value.vertices, value.edges, Order.Number)

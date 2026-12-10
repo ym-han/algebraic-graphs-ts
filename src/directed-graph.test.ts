@@ -1,21 +1,37 @@
 import { Brand, Order } from 'effect'
+import * as gs from '@hegeldev/hegel/generators'
 import { describe, expect, it } from 'vitest'
 import * as Algebra from './algebra.js'
 import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
-
-const direct: Algebra.Algebra<number, Graph.DirectedGraph<number>> = {
-  empty: () => Graph.empty(Order.Number),
-  vertex: Graph.vertex(Order.Number),
-  overlay: (left, right) => left.overlay(right),
-  connect: (left, right) => left.connect(right),
-}
-
-const topology = <A>(graph: Graph.DirectedGraph<A>) => ({
-  vertices: Graph.vertexList(graph),
-  edges: Graph.edgeList(graph),
-})
-const evaluate = (expression: Expr.Expr<number>) => Graph.evaluate(expression, Order.Number)
+import * as Dag from './dag.js'
+import {
+  type Tagged,
+  byId,
+  direct,
+  directAlgebra,
+  evaluate,
+  expectCallsInOrder,
+  expectDagResult,
+  expectFirstSources,
+  expectQueries,
+  expectRepresentatives,
+  fromRelation,
+  mappedRelation,
+  meaning,
+  occurrences,
+  relation,
+  representatives,
+  topology,
+} from './test-support/model.js'
+import {
+  arbitraryRelation,
+  drawFunction,
+  expression,
+  label,
+  labels,
+  property,
+} from './test-support/generators.js'
 
 describe('directed topology', () => {
   it('reuses an order-first vertex constructor and composes independent same-order graphs', () => {
@@ -90,6 +106,64 @@ describe('directed topology', () => {
     expect(Graph.hasEdge(graph, duplicate, { id: 2, label: 'query' })).toBe(true)
     expect(Graph.successors(graph, duplicate)).toEqual([target])
     expect(Graph.predecessors(graph, target)).toEqual([first])
+  })
+
+  it('uses fresh-object comparator identity and retains the first encountered representative', () => {
+    property((tc) => {
+      const ids = tc.draw(gs.arrays(label, { maxSize: 25 }), 'ids')
+      const values = ids.map((id, occurrence) => ({ id, occurrence }))
+      const byId = Order.mapInput(
+        Order.Number,
+        (value: { id: number; occurrence: number }) => value.id,
+      )
+      const graph = Graph.evaluate(Expr.path(values), byId)
+      const expected = relation(
+        ids,
+        ids.slice(1).map((id, index) => [ids[index]!, id]),
+      )
+      expect(Graph.vertexList(graph).map(({ id }) => id)).toEqual(expected.vertices)
+      expect(Graph.edgeList(graph).map(([a, b]) => [a.id, b.id])).toEqual(expected.edges)
+      for (const value of Graph.vertexList(graph)) {
+        expect(value).toBe(values.find(({ id }) => id === value.id))
+        expect(Graph.hasVertex(graph, { id: value.id, occurrence: -1 })).toBe(true)
+        expect(
+          Graph.successors(graph, { id: value.id, occurrence: -1 }).map(({ id }) => id),
+        ).toEqual(expected.edges.filter(([a]) => a === value.id).map(([, b]) => b))
+      }
+    })
+  })
+
+  it('keeps first representatives and calls back once per vertex in comparator order', () => {
+    property((tc) => {
+      const node = tc.draw(expression, 'node')
+      const keep = drawFunction(tc, gs.booleans(), 'keep')
+      const f = drawFunction(tc, label, 'f')
+      let occurrence = 0
+      const tagged = Expr.map(node, (id): Tagged => ({ id, occurrence: occurrence++ }))
+      const first = representatives(occurrences(tagged), ({ id }) => id)
+      const graph = Graph.evaluate(tagged, byId)
+      const vertices = Graph.vertexList(graph)
+      expectRepresentatives(vertices, first)
+      // Fluent composition retains left-operand representatives, matching evaluation.
+      expectRepresentatives(Graph.vertexList(Expr.fold(tagged, directAlgebra<Tagged>(byId))), first)
+      const induced = expectCallsInOrder(
+        vertices,
+        ({ id }) => keep(id),
+        (callback) => Graph.induce(graph, callback),
+      )
+      for (const derived of [induced, Graph.reverse(graph)]) {
+        expectRepresentatives(
+          [...Graph.vertexList(derived), ...Graph.edgeList(derived).flat()],
+          first,
+        )
+      }
+      const mapped = expectCallsInOrder(
+        vertices,
+        (source) => ({ id: f(source.id), source }),
+        (callback) => Graph.mapVertices(graph, callback, byId),
+      )
+      expectFirstSources(Graph.vertexList(mapped), vertices, f)
+    })
   })
 
   it('honors a custom order that places undefined before other vertices', () => {
@@ -186,6 +260,33 @@ describe('directed topology', () => {
     expect(topology(evaluate(Graph.toExpression(graph)))).toEqual(topology(graph))
   })
 
+  it('preserves exact topology under reverse, induce, mapping and expression round trips', () => {
+    property((tc) => {
+      const expected = tc.draw(arbitraryRelation, 'expected')
+      const keep = drawFunction(tc, gs.booleans(), 'keep')
+      const f = drawFunction(tc, label, 'f')
+      const graph = fromRelation(expected)
+      expect(topology(Graph.reverse(graph))).toEqual(
+        relation(
+          expected.vertices,
+          expected.edges.map(([a, b]) => [b, a]),
+        ),
+      )
+      expect(topology(Graph.reverse(Graph.reverse(graph)))).toEqual(expected)
+      expect(topology(Graph.induce(graph, keep))).toEqual(
+        relation(
+          expected.vertices.filter((value) => keep(value)),
+          expected.edges.filter(([a, b]) => keep(a) && keep(b)),
+        ),
+      )
+      expect(topology(Graph.mapVertices(graph, f, Order.Number))).toEqual(
+        mappedRelation(expected, f),
+      )
+      expect(topology(evaluate(Graph.toExpression(graph)))).toEqual(expected)
+      expect(topology(graph)).toEqual(expected)
+    })
+  })
+
   it('compares topology under the explicit order, including semantic emptiness', () => {
     expect(
       Graph.equals(
@@ -206,6 +307,27 @@ describe('directed topology', () => {
     expect(Graph.equals(evaluate(Expr.vertex(1)), evaluate(Expr.edge(1, 1)), Order.Number)).toBe(
       false,
     )
+  })
+
+  it('compares exact relations symmetrically, including equal graphs built in different orders', () => {
+    property((tc) => {
+      const left = tc.draw(arbitraryRelation, 'left')
+      const right = tc.draw(arbitraryRelation, 'right')
+      const expected = JSON.stringify(left) === JSON.stringify(right)
+      expect(Graph.equals(fromRelation(left), fromRelation(right), Order.Number)).toBe(expected)
+      expect(Graph.equals(fromRelation(right), fromRelation(left), Order.Number)).toBe(expected)
+      expect(
+        Graph.equals(
+          fromRelation(left),
+          Graph.fromVerticesAndEdges(
+            [...left.vertices].reverse(),
+            [...left.edges].reverse(),
+            Order.Number,
+          ),
+          Order.Number,
+        ),
+      ).toBe(true)
+    })
   })
 
   it('both interpreters preserve operand edges during overlay and connect', () => {
@@ -232,6 +354,16 @@ describe('directed topology', () => {
     expect(topology(evaluate(Expr.overlay(left, right)))).toEqual(expectedOverlay)
     expect(topology(evaluate(left).connect(evaluate(right)))).toEqual(expectedConnect)
     expect(topology(evaluate(Expr.connect(left, right)))).toEqual(expectedConnect)
+  })
+
+  it('interprets nested constructors and direct algebra against an independent relation', () => {
+    property((tc) => {
+      const node = tc.draw(expression, 'node')
+      const expected = meaning(node)
+      expectQueries(evaluate(node), expected)
+      expectQueries(Expr.fold(node, direct), expected)
+      expectDagResult(Dag.make(evaluate(node)), expected)
+    })
   })
 
   it('explicitly reinterprets existing topology through syntax under the chosen order', () => {
@@ -299,6 +431,24 @@ describe('shared constructors and algebra laws', () => {
     ).toEqual([[undefined, undefined]])
   })
 
+  it('constructs vertices, edges and paths through either algebra from single-use iterables', () => {
+    property((tc) => {
+      const values = tc.draw(gs.arrays(label, { maxSize: 20 }), 'values')
+      function* once<T>(items: Iterable<T>) {
+        yield* items
+      }
+      const pairs = values
+        .slice(1)
+        .map((target, index): [number, number] => [values[index]!, target])
+      expect(topology(Algebra.vertices(direct, once(values)))).toEqual(relation(values, []))
+      expect(topology(evaluate(Expr.vertices(once(values))))).toEqual(relation(values, []))
+      expect(topology(Algebra.edges(direct, once(pairs)))).toEqual(relation([], pairs))
+      expect(topology(evaluate(Expr.edges(once(pairs))))).toEqual(relation([], pairs))
+      expect(topology(Algebra.path(direct, once(values)))).toEqual(relation(values, pairs))
+      expect(topology(evaluate(Expr.path(once(values))))).toEqual(relation(values, pairs))
+    })
+  })
+
   it('satisfies the algebra laws on varied overlapping, cyclic and empty operands', () => {
     const cases = [
       Expr.empty<number>(),
@@ -334,6 +484,123 @@ describe('shared constructors and algebra laws', () => {
         }
       }
     }
+  })
+
+  // Mathematical laws adapted from alga Generic.hs.
+  // They apply to topology; representative payloads and expression syntax may differ.
+  const laws: [
+    string,
+    (
+      x: Expr.Expr<number>,
+      y: Expr.Expr<number>,
+      z: Expr.Expr<number>,
+    ) => [Expr.Expr<number>, Expr.Expr<number>],
+  ][] = [
+    ['overlay identity', (x) => [Expr.overlay(x, Expr.empty()), x]],
+    ['overlay idempotence', (x) => [Expr.overlay(x, x), x]],
+    ['overlay commutativity', (x, y) => [Expr.overlay(x, y), Expr.overlay(y, x)]],
+    [
+      'overlay associativity',
+      (x, y, z) => [Expr.overlay(x, Expr.overlay(y, z)), Expr.overlay(Expr.overlay(x, y), z)],
+    ],
+    ['connect right identity', (x) => [Expr.connect(x, Expr.empty()), x]],
+    ['connect left identity', (x) => [Expr.connect(Expr.empty(), x), x]],
+    [
+      'connect associativity',
+      (x, y, z) => [Expr.connect(x, Expr.connect(y, z)), Expr.connect(Expr.connect(x, y), z)],
+    ],
+    [
+      'connect left distribution',
+      (x, y, z) => [
+        Expr.connect(x, Expr.overlay(y, z)),
+        Expr.overlay(Expr.connect(x, y), Expr.connect(x, z)),
+      ],
+    ],
+    [
+      'connect right distribution',
+      (x, y, z) => [
+        Expr.connect(Expr.overlay(x, y), z),
+        Expr.overlay(Expr.connect(x, z), Expr.connect(y, z)),
+      ],
+    ],
+    [
+      'connect decomposition',
+      (x, y, z) => [
+        Expr.connect(x, Expr.connect(y, z)),
+        Expr.overlay(Expr.connect(x, y), Expr.overlay(Expr.connect(x, z), Expr.connect(y, z))),
+      ],
+    ],
+  ]
+  it.each(laws)('%s on generated expressions', (_, law) => {
+    property((tc) => {
+      const x = tc.draw(expression, 'x')
+      const y = tc.draw(expression, 'y')
+      const z = tc.draw(expression, 'z')
+      const [left, right] = law(x, y, z)
+      expect(topology(evaluate(left))).toEqual(topology(evaluate(right)))
+    })
+  })
+})
+
+// Properties above use numeric identity; these rerun interpretation and validation under
+// coarser identities (several labels per vertex) and a reversed vertex order.
+describe.each([
+  { name: 'residues mod 3', key: (value: number) => ((value % 3) + 3) % 3 },
+  { name: 'absolute values', key: Math.abs },
+  // Subtracting from 4 reverses the order without producing -0, which the Set-based model would lose.
+  { name: 'descending order', key: (value: number) => 4 - value },
+])('generated graphs whose identity is $name', ({ key }) => {
+  const order = Order.mapInput(Order.Number, key)
+
+  it('evaluate and fluent composition match the keyed relation and retain first occurrences', () => {
+    property((tc) => {
+      const node = tc.draw(expression, 'node')
+      const expected = mappedRelation(meaning(node), key)
+      const first = representatives(occurrences(node), key)
+      const evaluated = Graph.evaluate(node, order)
+      for (const graph of [evaluated, Expr.fold(node, directAlgebra(order))]) {
+        expect(topology(graph, key)).toEqual(expected)
+        for (const value of Graph.vertexList(graph)) expect(value).toBe(first.get(key(value)))
+        // Any label with the right key reaches the vertex, not only its representative.
+        for (const query of labels) {
+          expect(Graph.hasVertex(graph, query)).toBe(expected.vertices.includes(key(query)))
+          expect(Graph.successors(graph, query).map(key)).toEqual(
+            expected.edges.filter(([source]) => source === key(query)).map(([, target]) => target),
+          )
+          expect(Graph.predecessors(graph, query).map(key)).toEqual(
+            expected.edges.filter(([, target]) => target === key(query)).map(([source]) => source),
+          )
+        }
+      }
+      expectDagResult(Dag.make(evaluated), expected, key)
+    })
+  })
+
+  it('induces and reverses against the keyed relation', () => {
+    property((tc) => {
+      const node = tc.draw(expression, 'node')
+      const keep = drawFunction(tc, gs.booleans(), 'keep')
+      const expected = mappedRelation(meaning(node), key)
+      const graph = Graph.evaluate(node, order)
+      // The predicate sees representatives, so the model decides by the first occurrence.
+      const kept = new Set(
+        [...representatives(occurrences(node), key)]
+          .filter(([, value]) => keep(value))
+          .map(([keyValue]) => keyValue),
+      )
+      expect(topology(Graph.induce(graph, keep), key)).toEqual(
+        relation(
+          expected.vertices.filter((value) => kept.has(value)),
+          expected.edges.filter(([a, b]) => kept.has(a) && kept.has(b)),
+        ),
+      )
+      expect(topology(Graph.reverse(graph), key)).toEqual(
+        relation(
+          expected.vertices,
+          expected.edges.map(([a, b]) => [b, a]),
+        ),
+      )
+    })
   })
 })
 

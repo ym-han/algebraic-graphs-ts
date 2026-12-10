@@ -1,8 +1,30 @@
 import { Deferred, Effect, Exit, Fiber, Order, Result } from 'effect'
+import * as gs from '@hegeldev/hegel/generators'
 import { describe, expect, it } from 'vitest'
 import * as Dag from './dag.js'
 import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
+import {
+  type Tagged,
+  byId,
+  expectCallsInOrder,
+  expectDagResult,
+  expectFirstSources,
+  expectRepresentatives,
+  fromRelation,
+  mappedRelation,
+  relation,
+  representatives,
+  topology,
+} from './test-support/model.js'
+import {
+  acyclicRelation,
+  arbitraryRelation,
+  drawFunction,
+  label,
+  property,
+  propertyAsync,
+} from './test-support/generators.js'
 
 /** The smallest topological order, found by trying every unplaced vertex in comparator order. */
 function expectTopological<A>(dag: Dag.Dag<A>) {
@@ -88,6 +110,13 @@ describe('DAG validation', () => {
     }
   })
 
+  it('accepts exactly acyclic relations and otherwise returns an actual cycle', () => {
+    property((tc) => {
+      const expected = tc.draw(arbitraryRelation, 'expected')
+      expectDagResult(Dag.make(fromRelation(expected)), expected)
+    })
+  })
+
   it('handles empty graphs, isolated vertices and multiple terminals', () => {
     expect(Dag.topologicalOrder(Dag.empty(Order.Number))).toEqual([])
     expect(Dag.sources(Dag.empty(Order.Number))).toEqual([])
@@ -135,6 +164,31 @@ describe('DAG validation', () => {
     expectTopological(dag)
   })
 
+  it('validates arbitrary DAGs and preserves their proofs under reversal and deletion', () => {
+    property((tc) => {
+      const expected = tc.draw(acyclicRelation, 'expected')
+      const keep = drawFunction(tc, gs.booleans(), 'keep')
+      const result = Dag.make(fromRelation(expected))
+      expectDagResult(result, expected)
+      const dag = Result.getOrThrow(result)
+      expectDagResult(
+        Result.succeed(Dag.reverse(dag)),
+        relation(
+          expected.vertices,
+          expected.edges.map(([a, b]) => [b, a]),
+        ),
+      )
+      expectDagResult(
+        Result.succeed(Dag.induce(dag, keep)),
+        relation(
+          expected.vertices.filter((value) => keep(value)),
+          expected.edges.filter(([a, b]) => keep(a) && keep(b)),
+        ),
+      )
+      expect(topology(Dag.toDirected(dag))).toEqual(expected)
+    })
+  })
+
   it('checks cycles created by merging non-adjacent vertices and by target identity', () => {
     const dag = makeDag(Expr.path([1, 2, 3]))
     const mapped = Dag.mapVertices(dag, (value) => (value === 3 ? 1 : value), Order.Number)
@@ -149,6 +203,15 @@ describe('DAG validation', () => {
     expect(Result.isFailure(collapsed)).toBe(true)
     if (Result.isFailure(collapsed)) expect(collapsed.failure.cycle).toEqual([1])
     expectTopological(Result.getOrThrow(Dag.mapVertices(dag, (value) => -value, Order.Number)))
+  })
+
+  it('rechecks mapped identities without dropping loops or longer cycles', () => {
+    property((tc) => {
+      const expected = tc.draw(acyclicRelation, 'expected')
+      const f = drawFunction(tc, label, 'f')
+      const dag = Result.getOrThrow(Dag.make(fromRelation(expected)))
+      expectDagResult(Dag.mapVertices(dag, f, Order.Number), mappedRelation(expected, f))
+    })
   })
 
   it('respects comparator distinctions that JavaScript Map would collapse', async () => {
@@ -170,6 +233,53 @@ describe('DAG validation', () => {
       ),
     )
     expect(Graph.edgeList(Dag.toDirected(mapped))).toEqual([['minus', 'plus']])
+  })
+
+  it('keeps first representatives and calls back once per vertex in comparator order', () => {
+    property((tc) => {
+      const expected = tc.draw(acyclicRelation, 'expected')
+      const keep = drawFunction(tc, gs.booleans(), 'keep')
+      const f = drawFunction(tc, label, 'f')
+      let occurrence = 0
+      const tag = (id: number): Tagged => ({ id, occurrence: occurrence++ })
+      // Two explicit objects per vertex and fresh edge endpoints: the first explicit one wins.
+      const explicit = expected.vertices.flatMap((id) => [tag(id), tag(id)])
+      const first = representatives(explicit, ({ id }) => id)
+      const graph = Graph.fromVerticesAndEdges(
+        explicit,
+        expected.edges.map(([source, target]) => [tag(source), tag(target)] as const),
+        byId,
+      )
+      const dag = Result.getOrThrow(Dag.make(graph))
+      const vertices = Graph.vertexList(graph)
+      const induced = expectCallsInOrder(
+        vertices,
+        ({ id }) => keep(id),
+        (callback) => Dag.induce(dag, callback),
+      )
+      for (const derived of [dag, induced, Dag.reverse(dag)]) {
+        const directed = Dag.toDirected(derived)
+        expectRepresentatives(
+          [
+            ...Graph.vertexList(directed),
+            ...Graph.edgeList(directed).flat(),
+            ...Dag.topologicalOrder(derived),
+          ],
+          first,
+        )
+      }
+      const mapped = expectCallsInOrder(
+        vertices,
+        (source) => ({ id: f(source.id), source }),
+        (callback) => Dag.mapVertices(dag, callback, byId),
+      )
+      // Merging can create a cycle; its witness holds representatives too.
+      expectFirstSources(
+        Result.isSuccess(mapped) ? Dag.topologicalOrder(mapped.success) : mapped.failure.cycle,
+        vertices,
+        f,
+      )
+    })
   })
 })
 
@@ -234,6 +344,28 @@ describe('Effect vertex mapping', () => {
     expectTopological(result)
     await Effect.runPromise(program)
     expect(trace).toEqual([...expected, ...expected])
+  })
+
+  it('effectful mapping visits each semantic vertex once and validates the mapped relation', async () => {
+    await propertyAsync(async (tc) => {
+      const expected = tc.draw(acyclicRelation, 'expected')
+      const f = drawFunction(tc, label, 'f')
+      const dag = Result.getOrThrow(Dag.make(fromRelation(expected)))
+      const seen: number[] = []
+      const program = Dag.mapVerticesEffect(
+        dag,
+        (value) =>
+          Effect.sync(() => {
+            seen.push(value)
+            return f(value)
+          }),
+        Order.Number,
+      )
+      expect(seen).toEqual([])
+      const result = await Effect.runPromise(Effect.result(program))
+      expect(seen).toEqual(expected.vertices)
+      expectDagResult(result, mappedRelation(expected, f))
+    })
   })
 
   it('preserves callback failures and stops before later effects', async () => {

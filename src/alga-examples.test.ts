@@ -3,7 +3,7 @@
  * test/Algebra/Graph/Test/Generic.hs (instantiated at AdjacencyMap Int),
  * test/Algebra/Graph/Test/Acyclic/AdjacencyMap.hs and the matching Haddock examples.
  * Case names keep alga's expression text so each row can be grepped in alga.
- * Quantified examples (`\x ->`) are left to graph-properties.test.ts.
+ * Properties are tested in each module's test file.
  */
 import { Order, Result } from 'effect'
 import { describe, expect, it } from 'vitest'
