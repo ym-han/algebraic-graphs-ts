@@ -18,9 +18,9 @@ export interface DirectedGraph<A> {
 
 /**
  * Vertices are sorted and distinct under `order`. Neighbours are ascending positions into
- * `vertices`, so they cannot dangle and are already in comparator order. Every other view is
- * derived from `successors` on first use, so graphs that are only transformed never build them;
- * built eagerly, they took most of a graph's memory and most of the time of each transformation.
+ * `vertices`, so they cannot dangle and are already in comparator order. Other views are
+ * derived from `successors` on first use: transformations never read them, yet building them
+ * eagerly took most of a graph's memory and of each transformation's time.
  */
 class State<A> {
   #predecessors: readonly (readonly number[])[] | undefined
@@ -59,10 +59,10 @@ class State<A> {
     return (this.#predecessorValues ??= valuesAt(this.vertices, this.predecessors))
   }
 
-  /** Swaps the two adjacency lists, sharing their arrays with this state. */
+  /** Swaps the adjacency lists, sharing them with this state. */
   reversed(): State<A> {
     const reversed = new State(this.order, this.vertices, this.predecessors)
-    // This state's successors are exactly the inverse, so they seed the cache.
+    // Our successors are its predecessors, so its predecessor cache starts filled.
     reversed.#predecessors = this.successors
     return reversed
   }
@@ -75,7 +75,7 @@ function invert(size: number, successors: readonly (readonly number[])[]) {
   for (const [source, targets] of successors.entries()) {
     for (const target of targets) predecessors[target]!.push(source)
   }
-  // Copy each row: arrays grown by `push` keep spare capacity, doubling this view's size.
+  // Copy each row: arrays grown by `push` keep spare capacity, roughly doubling this view's memory.
   return Object.freeze(predecessors.map((sources) => Object.freeze(sources.slice())))
 }
 
@@ -126,7 +126,7 @@ export function stateOf<A>(graph: DirectedGraph<A>): State<A> {
 /**
  * Trusts its input: `vertices` sorted and distinct under `order`, and one ascending list of
  * in-range positions per vertex in `successors`. Freezes `vertices` and each row in place;
- * rows may already be frozen and shared with other graphs.
+ * rows may be shared with other graphs.
  */
 export function fromPositions<A>(
   order: Order.Order<A>,
@@ -159,10 +159,12 @@ export class EdgeBuilder<A> {
     readonly vertices: readonly A[],
   ) {}
 
-  /** Allocated on first use, so a builder read only for its vertices costs nothing. */
+  /**
+   * Allocated on first use, so a builder read only for its vertices (as in mapVertices'
+   * shortcut) allocates no Sets. Sets drop repeated edges as they arrive, so memory tracks
+   * distinct edges.
+   */
   #rows(): Set<number>[] {
-    // Sets drop duplicates as edges arrive, so memory tracks distinct edges even when an
-    // expression repeats them.
     return (this.#outgoing ??= this.vertices.map(() => new Set()))
   }
 
@@ -217,7 +219,7 @@ export class EdgeBuilder<A> {
 type EdgeSink = Pick<EdgeBuilder<unknown>, 'add' | 'connectAll'>
 
 /**
- * Sort and deduplicate, retaining the first encountered representative of each identity.
+ * Sort and deduplicate, keeping the first-encountered value among those `compare` equates.
  * `positions[i]` is the position of `values[i]` among the returned vertices.
  */
 function normalize<A>(
@@ -226,9 +228,8 @@ function normalize<A>(
 ): { vertices: A[]; positions: number[] } {
   // Stable sorting of indices keeps encounter order among equivalent values, without a
   // wrapper object per value.
-  // Possible optimization: collapse Object.is-identical values before sorting, since a lawful
-  // order equates them. That sped up edge-list construction 1.5-2x on repeated primitives, but
-  // needs a third phase and care with -0, which Map conflates with +0.
+  // Not done: collapsing Object.is-identical values before sorting sped up repeated primitives
+  // 1.5-2x, but adds a phase and must keep -0 apart from +0, which Map merges.
   const sorted = values
     .map((_, index) => index)
     .sort((left, right) => compare(values[left]!, values[right]!))
@@ -259,7 +260,8 @@ export function withMappedVertices<A, B>(
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
   const { builder, positions } = EdgeBuilder.normalizing(mapped, targetOrder)
-  // An order-preserving injection keeps every position, so the successor lists carry over.
+  // An order-preserving injection keeps every position, so the rows are shared as they are,
+  // skipping the Sets and the re-sort.
   if (positions.every((position, index) => position === index)) {
     return fromPositions(targetOrder, builder.vertices, state.successors)
   }
@@ -271,7 +273,7 @@ export function withMappedVertices<A, B>(
 // Reversal
 // ##############################
 
-/** Swaps the adjacency lists, sharing them with `graph` rather than copying. */
+/** `State.reversed` as a graph. */
 export function reversedGraph<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   return new GraphValue(stateOf(graph).reversed())
 }
@@ -323,7 +325,7 @@ export function combine<A>(
 
 /**
  * Both lists must be sorted and distinct under `compare`; on ties `left`'s value is kept.
- * A linear merge, rather than sorting the concatenation, since both are already sorted.
+ * Both are already sorted, so a linear merge avoids an O(n log n) re-sort.
  * `leftPositions[i]` is the merged position of `left[i]`, and likewise for `right`.
  */
 function mergeVertices<A>(left: readonly A[], right: readonly A[], compare: Order.Order<A>) {

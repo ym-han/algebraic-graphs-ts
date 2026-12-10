@@ -65,7 +65,7 @@ export function fromVerticesAndEdges<A>(
   edges: Iterable<readonly [A, A]>,
   compare: Order.Order<A>,
 ): DirectedGraph<A> {
-  // Layout: explicit vertices, then each edge's source and target
+  // One array of explicit vertices then edge endpoints, so one sort assigns every position
   const values = [...vertices]
   const firstEndpoint = values.length
   for (const [source, target] of edges) values.push(source, target)
@@ -118,6 +118,7 @@ export function evaluate<A>(
         const right = sets.pop()!
         const left = sets.pop()!
         if (node._tag === 'Connect') builder.connectAll(left, right)
+        // Merge the smaller set into the larger, so each vertex moves O(log n) times, not O(n)
         const larger = left.size >= right.size ? left : right
         const smaller = larger === left ? right : left
         for (const vertex of smaller) larger.add(vertex)
@@ -262,7 +263,7 @@ export function induce<A>(
 // Reshaping
 // ##############################
 
-/** alga's `transpose`. Keeps the vertex list, and so every vertex's position, unchanged. */
+/** alga's `transpose`. Reuses `graph`'s storage rather than copying it. */
 export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   return reversedGraph(graph)
 }
@@ -336,8 +337,8 @@ export function equals<A>(
 }
 
 /**
- * A graph built under `compare` itself is already sorted and distinct under it, so it needs
- * no re-sort.
+ * Fast path: a graph whose Order is `compare` itself (the same function) is already sorted
+ * and distinct under it, so it needs no re-sort.
  */
 function interpretedUnder<A>(graph: DirectedGraph<A>, compare: Order.Order<A>): State<A> {
   return order(graph) === compare

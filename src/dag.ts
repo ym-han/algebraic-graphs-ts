@@ -10,7 +10,7 @@ declare const DagTypeId: unique symbol
 // TYPES
 // #######################################
 
-/** An immutable graph with a previously established topological order. */
+/** An immutable directed graph already checked to be acyclic. */
 export interface Dag<A> {
   readonly [DagTypeId]: (value: A) => A
 }
