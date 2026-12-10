@@ -5,12 +5,10 @@ import { assertNever } from './internal/assert-never.js'
 import { indexOf } from './internal/ordered.js'
 import {
   combine,
-  fromIndexedEdges,
-  fromOutgoing,
+  EdgeBuilder,
   fromPositions,
   leftToRight,
   noConnections,
-  normalize,
   reversedGraph,
   stateOf,
   withMappedVertices,
@@ -67,12 +65,13 @@ export function fromVerticesAndEdges<A>(
   compare: Order.Order<A>,
 ): DirectedGraph<A> {
   const values = [...vertices]
-  const pairs: (readonly [number, number])[] = []
-  for (const [source, target] of edges) {
-    pairs.push([values.length, values.length + 1])
-    values.push(source, target)
+  const firstEndpoint = values.length
+  for (const [source, target] of edges) values.push(source, target)
+  const { builder, positions } = EdgeBuilder.normalizing(values, compare)
+  for (let index = firstEndpoint; index < values.length; index += 2) {
+    builder.add(positions[index]!, positions[index + 1]!)
   }
-  return fromIndexedEdges(values, pairs, compare)
+  return builder.build()
 }
 
 // #######################################
@@ -97,8 +96,7 @@ export function evaluate<A>(
   const values = postfix.flatMap((node) => (node._tag === 'Vertex' ? [node.value] : []))
 
   // Assign vertex positions
-  const { vertices, positions } = normalize(values, compare)
-  const outgoing = vertices.map(() => new Set<number>())
+  const { builder, positions } = EdgeBuilder.normalizing(values, compare)
 
   // Run the stack machine, accumulating edges; each set holds one subexpression's vertices
   const sets: Set<number>[] = []
@@ -115,11 +113,7 @@ export function evaluate<A>(
       case 'Connect': {
         const right = sets.pop()!
         const left = sets.pop()!
-        if (node._tag === 'Connect') {
-          for (const source of left) {
-            for (const target of right) outgoing[source]!.add(target)
-          }
-        }
+        if (node._tag === 'Connect') builder.connectAll(left, right)
         const larger = left.size >= right.size ? left : right
         const smaller = larger === left ? right : left
         for (const vertex of smaller) larger.add(vertex)
@@ -132,7 +126,7 @@ export function evaluate<A>(
   }
 
   // Build the graph
-  return fromOutgoing(compare, vertices, outgoing)
+  return builder.build()
 }
 
 // ##############################

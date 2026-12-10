@@ -147,28 +147,80 @@ export function reversedGraph<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
   return new GraphValue(stateOf(graph).reversed())
 }
 
-/** As `fromPositions`, with each vertex's successors given as an unordered set of positions. */
-export function fromOutgoing<A>(
-  order: Order.Order<A>,
-  vertices: readonly A[],
-  outgoing: readonly Set<number>[],
-): DirectedGraph<A> {
-  return fromPositions(
-    order,
-    vertices,
-    outgoing.map((targets) => [...targets].sort((left, right) => left - right)),
-  )
+// ##############################
+// Edge building
+// ##############################
+
+/**
+ * The second phase of construction: once the vertex list is fixed, edges between positions
+ * are added in any order, duplicates collapse, and `build` sorts them into a graph. A builder
+ * is created together with the positions it accepts.
+ */
+export class EdgeBuilder<A> {
+  readonly #outgoing: Set<number>[]
+
+  private constructor(
+    readonly order: Order.Order<A>,
+    readonly vertices: readonly A[],
+  ) {
+    // Sets drop duplicates as edges arrive, so memory tracks distinct edges even when an
+    // expression repeats them.
+    this.#outgoing = vertices.map(() => new Set())
+  }
+
+  /** `positions[i]` is the position of `values[i]`; first representatives win. */
+  static normalizing<A>(values: readonly A[], order: Order.Order<A>) {
+    const { vertices, positions } = normalize(values, order)
+    return { builder: new EdgeBuilder(order, vertices), positions }
+  }
+
+  /** Both states must share `order`; left representatives win. */
+  static merging<A>(left: State<A>, right: State<A>) {
+    const { vertices, leftPositions, rightPositions } = mergeVertices(
+      left.vertices,
+      right.vertices,
+      left.order,
+    )
+    return { builder: new EdgeBuilder(left.order, vertices), leftPositions, rightPositions }
+  }
+
+  add(source: number, target: number): void {
+    this.#outgoing[source]!.add(target)
+  }
+
+  /** Every source to every target. */
+  connectAll(sources: Iterable<number>, targets: Iterable<number>): void {
+    for (const source of sources) {
+      const row = this.#outgoing[source]!
+      for (const target of targets) row.add(target)
+    }
+  }
+
+  /** Each edge in successor `rows`, renumbering position `i` to `positions[i]`. */
+  addRenumbered(rows: readonly (readonly number[])[], positions: readonly number[]): void {
+    for (const [source, targets] of rows.entries()) {
+      const row = this.#outgoing[positions[source]!]!
+      for (const target of targets) row.add(positions[target]!)
+    }
+  }
+
+  build(): DirectedGraph<A> {
+    return fromPositions(
+      this.order,
+      this.vertices,
+      this.#outgoing.map((targets) => [...targets].sort((left, right) => left - right)),
+    )
+  }
 }
 
-// ##############################
-// From indexed edges
-// ##############################
+/** What a combination's connections may do: add edges, but not build. */
+type EdgeSink = Pick<EdgeBuilder<unknown>, 'add' | 'connectAll'>
 
 /**
  * Sort and deduplicate, retaining the first encountered representative of each identity.
  * `positions[i]` is the position of `values[i]` among the returned vertices.
  */
-export function normalize<A>(
+function normalize<A>(
   values: readonly A[],
   compare: Order.Order<A>,
 ): { vertices: A[]; positions: number[] } {
@@ -192,28 +244,6 @@ export function normalize<A>(
   return { vertices, positions }
 }
 
-/**
- * Normalize `values`, retaining the first occurrence of each identity, and add each edge,
- * given as a pair of indices into `values` (not positions in the result).
- */
-export function fromIndexedEdges<A>(
-  values: readonly A[],
-  edges: Iterable<readonly [number, number]>,
-  order: Order.Order<A>,
-): DirectedGraph<A> {
-  const { vertices, positions } = normalize(values, order)
-  const outgoing = vertices.map(() => new Set<number>())
-  for (const [source, target] of edges) outgoing[positions[source]!]!.add(positions[target]!)
-  return fromOutgoing(order, vertices, outgoing)
-}
-
-/** Adds the edges of `state`, renumbering position `i` to `positions[i]`. */
-function addEdges<A>(outgoing: Set<number>[], state: State<A>, positions: readonly number[]) {
-  for (const [source, targets] of state.successors.entries()) {
-    for (const target of targets) outgoing[positions[source]!]!.add(positions[target]!)
-  }
-}
-
 // #######################################
 // TRANSFORMATIONS
 // #######################################
@@ -228,14 +258,13 @@ export function withMappedVertices<A, B>(
   mapped: readonly B[],
   targetOrder: Order.Order<B>,
 ): DirectedGraph<B> {
-  const { vertices, positions } = normalize(mapped, targetOrder)
+  const { builder, positions } = EdgeBuilder.normalizing(mapped, targetOrder)
   // An order-preserving injection keeps every position, so the successor lists carry over.
   if (positions.every((position, index) => position === index)) {
-    return fromPositions(targetOrder, vertices, state.successors)
+    return fromPositions(targetOrder, builder.vertices, state.successors)
   }
-  const outgoing = vertices.map(() => new Set<number>())
-  addEdges(outgoing, state, positions)
-  return fromOutgoing(targetOrder, vertices, outgoing)
+  builder.addRenumbered(state.successors, positions)
+  return builder.build()
 }
 
 // ##############################
@@ -247,7 +276,7 @@ export function withMappedVertices<A, B>(
  * and right vertices.
  */
 export type Connections = (
-  outgoing: Set<number>[],
+  edges: EdgeSink,
   left: readonly number[],
   right: readonly number[],
 ) => void
@@ -256,11 +285,7 @@ export type Connections = (
 export const noConnections: Connections = () => {}
 
 /** `connect`: every left vertex to every right vertex. */
-export const leftToRight: Connections = (outgoing, left, right) => {
-  for (const source of left) {
-    for (const target of right) outgoing[source]!.add(target)
-  }
-}
+export const leftToRight: Connections = (edges, left, right) => edges.connectAll(left, right)
 
 export function combine<A>(
   left: DirectedGraph<A>,
@@ -278,18 +303,13 @@ export function combine<A>(
   }
 
   // Merge the sorted vertex lists; on ties the left representative wins
-  const { vertices, leftPositions, rightPositions } = mergeVertices(
-    leftState.vertices,
-    rightState.vertices,
-    leftState.order,
-  )
+  const { builder, leftPositions, rightPositions } = EdgeBuilder.merging(leftState, rightState)
 
   // Re-index both operands' edges, then add the connections between them
-  const outgoing = vertices.map(() => new Set<number>())
-  addEdges(outgoing, leftState, leftPositions)
-  addEdges(outgoing, rightState, rightPositions)
-  connections(outgoing, leftPositions, rightPositions)
-  return fromOutgoing(leftState.order, vertices, outgoing)
+  builder.addRenumbered(leftState.successors, leftPositions)
+  builder.addRenumbered(rightState.successors, rightPositions)
+  connections(builder, leftPositions, rightPositions)
+  return builder.build()
 }
 
 /**
