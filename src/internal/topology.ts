@@ -37,11 +37,11 @@ class State<A> {
     Object.freeze(this)
   }
 
-  get predecessors(): readonly (readonly number[])[] {
+  getPredecessors(): readonly (readonly number[])[] {
     return (this.#predecessors ??= invert(this.vertices.length, this.successors))
   }
 
-  get edges(): readonly (readonly [A, A])[] {
+  getEdges(): readonly (readonly [A, A])[] {
     return (this.#edges ??= Object.freeze(
       this.successors.flatMap((targets, source) =>
         targets.map((target) =>
@@ -51,17 +51,17 @@ class State<A> {
     ))
   }
 
-  get successorValues(): readonly (readonly A[])[] {
+  getSuccessorValues(): readonly (readonly A[])[] {
     return (this.#successorValues ??= valuesAt(this.vertices, this.successors))
   }
 
-  get predecessorValues(): readonly (readonly A[])[] {
-    return (this.#predecessorValues ??= valuesAt(this.vertices, this.predecessors))
+  getPredecessorValues(): readonly (readonly A[])[] {
+    return (this.#predecessorValues ??= valuesAt(this.vertices, this.getPredecessors()))
   }
 
   /** Swaps the adjacency lists, sharing them with this state. */
   reversed(): State<A> {
-    const reversed = new State(this.order, this.vertices, this.predecessors)
+    const reversed = new State(this.order, this.vertices, this.getPredecessors())
     // Our successors are its predecessors, so its predecessor cache starts filled.
     reversed.#predecessors = this.successors
     return reversed

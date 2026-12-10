@@ -34,7 +34,7 @@ export interface CycleDetected<A> {
 
 class DagValue<A> implements Dag<A> {
   declare readonly [DagTypeId]: (value: A) => A
-  #topological: ReadonlyArray<A> | undefined
+  #topologicalOrder: ReadonlyArray<A> | undefined
 
   /** Trusts that `graph` is acyclic. */
   constructor(readonly graph: Directed.DirectedGraph<A>) {
@@ -43,8 +43,8 @@ class DagValue<A> implements Dag<A> {
   }
 
   /** Computed on first request and then reused. */
-  get topological(): ReadonlyArray<A> {
-    return (this.#topological ??= smallestTopologicalOrder(stateOf(this.graph)))
+  getTopologicalOrder(): ReadonlyArray<A> {
+    return (this.#topologicalOrder ??= smallestTopologicalOrder(stateOf(this.graph)))
   }
 }
 
@@ -60,12 +60,9 @@ function valueOf<A>(dag: Dag<A>): DagValue<A> {
  * Repeatedly take the smallest vertex whose predecessors are all placed. Positions follow
  * comparator order, so a min-heap of positions needs no comparator calls.
  */
-function smallestTopologicalOrder<A>({
-  vertices,
-  successors,
-  predecessors,
-}: State<A>): readonly A[] {
-  const unplaced = predecessors.map((sources) => sources.length)
+function smallestTopologicalOrder<A>(state: State<A>): readonly A[] {
+  const { vertices, successors } = state
+  const unplaced = state.getPredecessors().map((sources) => sources.length)
   const ready = new MinHeap()
   for (const [position, count] of unplaced.entries()) if (count === 0) ready.push(position)
   const order: A[] = []
@@ -174,7 +171,7 @@ export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
 // unspecified order would let induce/reverse reuse the parent's order and avoid the heap, but
 // callers tend to depend on whatever order is returned, and equal graphs could then disagree.
 export function topologicalOrder<A>(dag: Dag<A>): ReadonlyArray<A> {
-  return valueOf(dag).topological
+  return valueOf(dag).getTopologicalOrder()
 }
 
 export function sources<A>(dag: Dag<A>): ReadonlyArray<A> {

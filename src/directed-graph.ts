@@ -182,7 +182,7 @@ export function vertexList<A>(graph: DirectedGraph<A>): readonly A[] {
 
 /** Edges in source-then-target comparator order; the array and its tuples are frozen. */
 export function edgeList<A>(graph: DirectedGraph<A>): readonly (readonly [A, A])[] {
-  return stateOf(graph).edges
+  return stateOf(graph).getEdges()
 }
 
 export function hasVertex<A>(graph: DirectedGraph<A>, value: A): boolean {
@@ -204,19 +204,20 @@ const noNeighbors: readonly never[] = Object.freeze([])
 export function successors<A>(graph: DirectedGraph<A>, value: A): readonly A[] {
   const state = stateOf(graph)
   const index = indexOf(state.vertices, value, state.order)
-  return index < 0 ? noNeighbors : state.successorValues[index]!
+  return index < 0 ? noNeighbors : state.getSuccessorValues()[index]!
 }
 
 /** Missing vertices have no neighbors. */
 export function predecessors<A>(graph: DirectedGraph<A>, value: A): readonly A[] {
   const state = stateOf(graph)
   const index = indexOf(state.vertices, value, state.order)
-  return index < 0 ? noNeighbors : state.predecessorValues[index]!
+  return index < 0 ? noNeighbors : state.getPredecessorValues()[index]!
 }
 
 export function sources<A>(graph: DirectedGraph<A>): readonly A[] {
   const state = stateOf(graph)
-  return Object.freeze(state.vertices.filter((_, index) => state.predecessors[index]!.length === 0))
+  const predecessors = state.getPredecessors()
+  return Object.freeze(state.vertices.filter((_, index) => predecessors[index]!.length === 0))
 }
 
 export function sinks<A>(graph: DirectedGraph<A>): readonly A[] {
