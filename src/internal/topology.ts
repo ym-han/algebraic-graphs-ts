@@ -18,17 +18,71 @@ export interface DirectedGraph<A> {
 
 /**
  * Vertices are sorted and distinct under `order`. Neighbours are ascending positions into
- * `vertices`, so they cannot dangle and are already in comparator order. The value views
- * are derived once for the public queries.
+ * `vertices`, so they cannot dangle and are already in comparator order. Every other view is
+ * derived from `successors` on first use, so graphs that are only transformed never build them;
+ * built eagerly, they took most of a graph's memory and most of the time of each transformation.
  */
-export interface State<A> {
-  readonly order: Order.Order<A>
-  readonly vertices: readonly A[]
-  readonly successors: readonly (readonly number[])[]
-  readonly predecessors: readonly (readonly number[])[]
-  readonly edges: readonly (readonly [A, A])[]
-  readonly successorValues: readonly (readonly A[])[]
-  readonly predecessorValues: readonly (readonly A[])[]
+class State<A> {
+  #predecessors: readonly (readonly number[])[] | undefined
+  #edges: readonly (readonly [A, A])[] | undefined
+  #successorValues: readonly (readonly A[])[] | undefined
+  #predecessorValues: readonly (readonly A[])[] | undefined
+
+  constructor(
+    readonly order: Order.Order<A>,
+    readonly vertices: readonly A[],
+    readonly successors: readonly (readonly number[])[],
+  ) {
+    // Private memo fields stay writable; freezing still seals the public views.
+    Object.freeze(this)
+  }
+
+  get predecessors(): readonly (readonly number[])[] {
+    return (this.#predecessors ??= invert(this.vertices.length, this.successors))
+  }
+
+  get edges(): readonly (readonly [A, A])[] {
+    return (this.#edges ??= Object.freeze(
+      this.successors.flatMap((targets, source) =>
+        targets.map((target) =>
+          Object.freeze([this.vertices[source]!, this.vertices[target]!] as const),
+        ),
+      ),
+    ))
+  }
+
+  get successorValues(): readonly (readonly A[])[] {
+    return (this.#successorValues ??= valuesAt(this.vertices, this.successors))
+  }
+
+  get predecessorValues(): readonly (readonly A[])[] {
+    return (this.#predecessorValues ??= valuesAt(this.vertices, this.predecessors))
+  }
+
+  /** Swaps the two adjacency lists, sharing their arrays with this state. */
+  reversed(): State<A> {
+    const reversed = new State(this.order, this.vertices, this.predecessors)
+    // This state's successors are exactly the inverse, so they seed the cache.
+    reversed.#predecessors = this.successors
+    return reversed
+  }
+}
+
+export type { State }
+
+function invert(size: number, successors: readonly (readonly number[])[]) {
+  const predecessors: number[][] = Array.from({ length: size }, () => [])
+  for (const [source, targets] of successors.entries()) {
+    for (const target of targets) predecessors[target]!.push(source)
+  }
+  // Copy each row: arrays grown by `push` keep spare capacity, doubling this view's size.
+  return Object.freeze(predecessors.map((sources) => Object.freeze(sources.slice())))
+}
+
+function valuesAt<A>(vertices: readonly A[], rows: readonly (readonly number[])[]) {
+  return Object.freeze(
+    rows.map((positions) => Object.freeze(positions.map((position) => vertices[position]!))),
+  )
 }
 
 // #######################################
@@ -71,34 +125,26 @@ export function stateOf<A>(graph: DirectedGraph<A>): State<A> {
 
 /**
  * Trusts its input: `vertices` sorted and distinct under `order`, and one ascending list of
- * in-range positions per vertex in `successors`. Freezes the arrays it is given.
+ * in-range positions per vertex in `successors`. Freezes `vertices` and each row in place;
+ * rows may already be frozen and shared with other graphs.
  */
 export function fromPositions<A>(
   order: Order.Order<A>,
   vertices: readonly A[],
   successors: readonly (readonly number[])[],
 ): DirectedGraph<A> {
-  const predecessors: number[][] = vertices.map(() => [])
-  for (const [source, targets] of successors.entries()) {
-    for (const target of targets) predecessors[target]!.push(source)
-  }
-  const values = (positions: readonly number[]) =>
-    Object.freeze(positions.map((position) => vertices[position]!))
   return new GraphValue(
-    Object.freeze({
+    new State(
       order,
-      vertices: Object.freeze(vertices),
-      successors: Object.freeze(successors.map((targets) => Object.freeze(targets))),
-      predecessors: Object.freeze(predecessors.map((sources) => Object.freeze(sources))),
-      edges: Object.freeze(
-        successors.flatMap((targets, source) =>
-          targets.map((target) => Object.freeze([vertices[source]!, vertices[target]!] as const)),
-        ),
-      ),
-      successorValues: Object.freeze(successors.map(values)),
-      predecessorValues: Object.freeze(predecessors.map(values)),
-    }),
+      Object.freeze(vertices),
+      Object.freeze(successors.map((targets) => Object.freeze(targets))),
+    ),
   )
+}
+
+/** Swaps the adjacency lists, sharing them with `graph`, so reversing copies nothing. */
+export function reversedGraph<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
+  return new GraphValue(stateOf(graph).reversed())
 }
 
 /** As `fromPositions`, with each vertex's successors given as an unordered set of positions. */

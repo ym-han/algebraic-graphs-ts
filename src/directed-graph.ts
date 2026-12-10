@@ -9,6 +9,7 @@ import {
   fromOutgoing,
   fromPositions,
   normalize,
+  reversedGraph,
   stateOf,
   withMappedVertices,
   type DirectedGraph,
@@ -263,8 +264,7 @@ export function induce<A>(
 
 /** alga's `transpose`. Keeps the vertex list, and so every vertex's position, unchanged. */
 export function reverse<A>(graph: DirectedGraph<A>): DirectedGraph<A> {
-  const state = stateOf(graph)
-  return fromPositions(state.order, state.vertices, state.predecessors)
+  return reversedGraph(graph)
 }
 
 /**
