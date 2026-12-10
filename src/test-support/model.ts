@@ -6,6 +6,10 @@ import * as Dag from '../dag.js'
 import * as Expr from '../expression.js'
 import * as Graph from '../directed-graph.js'
 
+// #######################################
+// ADAPTERS TO THE LIBRARY
+// #######################################
+
 export const directAlgebra = <A>(
   order: Order.Order<A>,
 ): Algebra.Algebra<A, Graph.DirectedGraph<A>> => ({
@@ -15,6 +19,35 @@ export const directAlgebra = <A>(
   connect: (left, right) => left.connect(right),
 })
 export const direct = directAlgebra(Order.Number)
+
+export const evaluate = (node: Expr.Expr<number>) => Graph.evaluate(node, Order.Number)
+export const fromRelation = (value: Relation) =>
+  Graph.fromVerticesAndEdges(value.vertices, value.edges, Order.Number)
+
+// Under a keyed identity, the model works on keys: labels with equal keys denote one vertex.
+export function topology<A>(graph: Graph.DirectedGraph<A>): {
+  vertices: readonly A[]
+  edges: readonly (readonly [A, A])[]
+}
+export function topology<A, K>(
+  graph: Graph.DirectedGraph<A>,
+  key: (value: A) => K,
+): { vertices: K[]; edges: [K, K][] }
+export function topology<A>(graph: Graph.DirectedGraph<A>, key?: (value: A) => unknown) {
+  if (key === undefined) return { vertices: Graph.vertexList(graph), edges: Graph.edgeList(graph) }
+  return {
+    vertices: Graph.vertexList(graph).map(key),
+    edges: Graph.edgeList(graph).map(([source, target]) => [key(source), key(target)]),
+  }
+}
+
+// #######################################
+// SET-BASED MODEL
+// #######################################
+
+// ##############################
+// Relations
+// ##############################
 
 export type Relation = { vertices: number[]; edges: [number, number][] }
 
@@ -65,6 +98,17 @@ export function meaning(
   }
   return visit(node, true)
 }
+
+export const mappedRelation = (graph: Relation, image: (value: number) => number) =>
+  relation(
+    graph.vertices.map((value) => image(value)),
+    graph.edges.map(([source, target]) => [image(source), image(target)]),
+  )
+
+// ##############################
+// Syntax occurrences
+// ##############################
+
 // Vertex occurrences in left-to-right syntax order, which decides representatives.
 export function occurrences<A>(node: Expr.Expr<A>): A[] {
   switch (node._tag) {
@@ -86,82 +130,9 @@ export function representatives<A, K>(values: Iterable<A>, key: (value: A) => K)
   return first
 }
 
-// Each occurrence is a distinct object, so representatives are checked by reference;
-// `occurrence` only makes shrunk counterexamples readable.
-export type Tagged = { id: number; occurrence: number }
-export const byId = Order.mapInput(Order.Number, (value: { id: number }) => value.id)
-
-export function expectRepresentatives(values: Iterable<Tagged>, first: Map<number, Tagged>) {
-  for (const value of values) expect(value).toBe(first.get(value.id))
-}
-
-// A merged target vertex is the image of the first source vertex in comparator order.
-export function expectFirstSources(
-  targets: Iterable<{ id: number; source: Tagged }>,
-  sources: readonly Tagged[],
-  f: (id: number) => number,
-) {
-  const first = representatives(sources, ({ id }) => f(id))
-  for (const target of targets) expect(target.source).toBe(first.get(target.id))
-}
-
-// Run an operation with a recording callback that must see each vertex once, in comparator order.
-export function expectCallsInOrder<B, R>(
-  vertices: readonly Tagged[],
-  callback: (value: Tagged) => B,
-  run: (callback: (value: Tagged) => B) => R,
-): R {
-  const calls: Tagged[] = []
-  const result = run((value) => {
-    calls.push(value)
-    return callback(value)
-  })
-  expect(calls).toHaveLength(vertices.length)
-  calls.forEach((value, index) => expect(value).toBe(vertices[index]))
-  return result
-}
-
-// Under a keyed identity, the model works on keys: labels with equal keys denote one vertex.
-const identity = (value: number) => value
-export function topology<A>(graph: Graph.DirectedGraph<A>): {
-  vertices: readonly A[]
-  edges: readonly (readonly [A, A])[]
-}
-export function topology<A, K>(
-  graph: Graph.DirectedGraph<A>,
-  key: (value: A) => K,
-): { vertices: K[]; edges: [K, K][] }
-export function topology<A>(graph: Graph.DirectedGraph<A>, key?: (value: A) => unknown) {
-  if (key === undefined) return { vertices: Graph.vertexList(graph), edges: Graph.edgeList(graph) }
-  return {
-    vertices: Graph.vertexList(graph).map(key),
-    edges: Graph.edgeList(graph).map(([source, target]) => [key(source), key(target)]),
-  }
-}
-export const evaluate = (node: Expr.Expr<number>) => Graph.evaluate(node, Order.Number)
-export const mappedRelation = (graph: Relation, f: (value: number) => number) =>
-  relation(
-    graph.vertices.map((value) => f(value)),
-    graph.edges.map(([source, target]) => [f(source), f(target)]),
-  )
-
-export function expectQueries(graph: Graph.DirectedGraph<number>, expected: Relation) {
-  expect(topology(graph)).toEqual(expected)
-  for (const value of [...expected.vertices, 100]) {
-    expect(Graph.hasVertex(graph, value)).toBe(expected.vertices.includes(value))
-    expect(Graph.successors(graph, value)).toEqual(
-      expected.edges.filter(([source]) => source === value).map(([, target]) => target),
-    )
-    expect(Graph.predecessors(graph, value)).toEqual(
-      expected.edges.filter(([, target]) => target === value).map(([source]) => source),
-    )
-    for (const target of [...expected.vertices, 100]) {
-      expect(Graph.hasEdge(graph, value, target)).toBe(
-        expected.edges.some(([a, b]) => a === value && b === target),
-      )
-    }
-  }
-}
+// ##############################
+// Acyclicity and topological order
+// ##############################
 
 // Reachability closure, independent of the library's DFS and the existing permutation oracle.
 function isAcyclic(graph: Relation): boolean {
@@ -191,6 +162,68 @@ function smallestOrder({ vertices, edges }: Relation): number[] {
   return placed
 }
 
+// #######################################
+// TAGGED VERTICES
+// #######################################
+
+// Each occurrence is a distinct object, so representatives are checked by reference;
+// `occurrence` only makes shrunk counterexamples readable.
+export type Tagged = { id: number; occurrence: number }
+export const byId = Order.mapInput(Order.Number, (value: { id: number }) => value.id)
+
+export function expectRepresentatives(values: Iterable<Tagged>, first: Map<number, Tagged>) {
+  for (const value of values) expect(value).toBe(first.get(value.id))
+}
+
+// A merged target vertex is the image of the first source vertex in comparator order.
+export function expectFirstSources(
+  targets: Iterable<{ id: number; source: Tagged }>,
+  sources: readonly Tagged[],
+  image: (id: number) => number,
+) {
+  const first = representatives(sources, ({ id }) => image(id))
+  for (const target of targets) expect(target.source).toBe(first.get(target.id))
+}
+
+// Run an operation with a recording callback that must see each vertex once, in comparator order.
+export function expectCallsInOrder<B, R>(
+  vertices: readonly Tagged[],
+  callback: (value: Tagged) => B,
+  run: (callback: (value: Tagged) => B) => R,
+): R {
+  const calls: Tagged[] = []
+  const result = run((value) => {
+    calls.push(value)
+    return callback(value)
+  })
+  expect(calls).toHaveLength(vertices.length)
+  calls.forEach((value, index) => expect(value).toBe(vertices[index]))
+  return result
+}
+
+// #######################################
+// EXPECTATIONS
+// #######################################
+
+export function expectQueries(graph: Graph.DirectedGraph<number>, expected: Relation) {
+  expect(topology(graph)).toEqual(expected)
+  for (const value of [...expected.vertices, 100]) {
+    expect(Graph.hasVertex(graph, value)).toBe(expected.vertices.includes(value))
+    expect(Graph.successors(graph, value)).toEqual(
+      expected.edges.filter(([source]) => source === value).map(([, target]) => target),
+    )
+    expect(Graph.predecessors(graph, value)).toEqual(
+      expected.edges.filter(([, target]) => target === value).map(([source]) => source),
+    )
+    for (const target of [...expected.vertices, 100]) {
+      expect(Graph.hasEdge(graph, value, target)).toBe(
+        expected.edges.some(([a, b]) => a === value && b === target),
+      )
+    }
+  }
+}
+
+const identity = (value: number) => value
 export function expectDagResult(
   result: Result.Result<Dag.Dag<number>, Dag.CycleDetected<number>>,
   expected: Relation,
@@ -218,5 +251,3 @@ export function expectDagResult(
     }
   }
 }
-export const fromRelation = (value: Relation) =>
-  Graph.fromVerticesAndEdges(value.vertices, value.edges, Order.Number)

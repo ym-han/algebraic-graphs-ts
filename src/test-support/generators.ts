@@ -4,6 +4,10 @@ import * as gs from '@hegeldev/hegel/generators'
 import * as Expr from '../expression.js'
 import { relation } from './model.js'
 
+// #######################################
+// HARNESS
+// #######################################
+
 // Hegel prints a shrunk failure's draws, saves it under .hegel/ and replays it first on the
 // next local run; CI runs are derandomized.
 const settings = { testCases: 200 }
@@ -28,6 +32,14 @@ export function drawFunction<A, B>(
   }
 }
 
+// #######################################
+// GENERATORS
+// #######################################
+
+// ##############################
+// Expressions
+// ##############################
+
 export const labels = Array.from({ length: 9 }, (_, index) => index - 4)
 export const label = gs.sampledFrom(labels)
 
@@ -51,6 +63,10 @@ export const expressions = (maxDepth: number) =>
     { maxDepth },
   )
 export const expression = expressions(4)
+
+// ##############################
+// Relations
+// ##############################
 
 const node = gs.integers({ minValue: 0, maxValue: 8 })
 export const arbitraryRelation = gs

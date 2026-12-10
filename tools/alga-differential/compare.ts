@@ -9,6 +9,14 @@ import { Order, Result } from 'effect'
 import { Dag, DirectedGraph, Expr } from '../../src/index.js'
 import type { Case, Syntax } from './cases.js'
 
+// #######################################
+// INPUTS
+// #######################################
+
+// ##############################
+// Types
+// ##############################
+
 type Topology = { vertices: number[]; edges: [number, number][] }
 type AlgaResult = {
   graph: Topology
@@ -19,6 +27,10 @@ type AlgaResult = {
   topSort: { order: number[] } | { cycle: number[] }
 }
 
+// ##############################
+// Loading
+// ##############################
+
 const workDir = process.argv[2]
 if (workDir === undefined) throw new Error('usage: compare <work-dir>')
 const lines = (file: string) => readFileSync(join(workDir, file), 'utf8').trimEnd().split('\n')
@@ -28,6 +40,10 @@ const seed = readFileSync(join(workDir, 'seed'), 'utf8').trim()
 if (cases.length !== algaResults.length) {
   throw new Error(`${cases.length} cases but ${algaResults.length} alga results`)
 }
+
+// #######################################
+// ADAPTERS TO THE LIBRARY
+// #######################################
 
 function toExpr(node: Syntax): Expr.Expr<number> {
   switch (node[0]) {
@@ -51,6 +67,10 @@ function topology(graph: DirectedGraph.DirectedGraph<number>): Topology {
 
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
 
+// #######################################
+// INDEPENDENT CHECKS
+// #######################################
+
 // Independent of the library: at each step the least unplaced vertex whose predecessors are
 // all placed. Returns a problem description, or undefined when `order` is exactly that.
 function smallestOrderProblem({ vertices, edges }: Topology, order: number[]): string | undefined {
@@ -58,7 +78,7 @@ function smallestOrderProblem({ vertices, edges }: Topology, order: number[]): s
   const placed = new Set<number>()
   for (const [index, actual] of order.entries()) {
     const ready = vertices.filter(
-      (v) => !placed.has(v) && edges.every(([a, b]) => b !== v || placed.has(a)),
+      (vertex) => !placed.has(vertex) && edges.every(([a, b]) => b !== vertex || placed.has(a)),
     )
     if (!ready.includes(actual)) return `position ${index}: ${actual} is not ready`
     const least = Math.min(...ready)
@@ -86,6 +106,14 @@ function isRotation(left: readonly number[], right: readonly number[]): boolean 
   )
 }
 
+// #######################################
+// COMPARISON
+// #######################################
+
+// ##############################
+// Tallies
+// ##############################
+
 type Mismatch = { index: number; check: string; detail: string }
 const mismatches: Mismatch[] = []
 const tally = {
@@ -98,6 +126,10 @@ const tally = {
 const orderExamples: string[] = []
 const cycleExamples: string[] = []
 
+// ##############################
+// Per-case comparison
+// ##############################
+
 for (const [index, testCase] of cases.entries()) {
   const alga = algaResults[index]!
   const fail = (check: string, ours: unknown, theirs: unknown) =>
@@ -107,21 +139,23 @@ for (const [index, testCase] of cases.entries()) {
       detail: `ours ${JSON.stringify(ours)} alga ${JSON.stringify(theirs)}`,
     })
 
+  // Exact matches against alga
   const graph = DirectedGraph.evaluate(toExpr(testCase.expression), Order.Number)
   const table = new Map(testCase.table)
   const kept = new Set(testCase.kept)
   const exact: [string, Topology, Topology][] = [
     ['graph', topology(graph), alga.graph],
     ['transpose', topology(DirectedGraph.reverse(graph)), alga.transpose],
-    ['induce', topology(DirectedGraph.induce(graph, (v) => kept.has(v))), alga.induce],
+    ['induce', topology(DirectedGraph.induce(graph, (vertex) => kept.has(vertex))), alga.induce],
     [
       'gmap',
-      topology(DirectedGraph.mapVertices(graph, (v) => table.get(v)!, Order.Number)),
+      topology(DirectedGraph.mapVertices(graph, (vertex) => table.get(vertex)!, Order.Number)),
       alga.gmap,
     ],
   ]
   for (const [check, ours, theirs] of exact) if (!same(ours, theirs)) fail(check, ours, theirs)
 
+  // Acyclicity, then order or cycle
   const made = Dag.make(graph)
   if (Result.isSuccess(made) !== alga.acyclic) {
     fail('acyclic', Result.isSuccess(made), alga.acyclic)
@@ -160,6 +194,10 @@ for (const [index, testCase] of cases.entries()) {
     }
   }
 }
+
+// #######################################
+// REPORT
+// #######################################
 
 console.log(
   `seed ${seed}: ${cases.length} cases (${tally.acyclic} acyclic, ${tally.cyclic} cyclic)`,

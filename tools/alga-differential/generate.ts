@@ -9,8 +9,20 @@ import * as hegel from '@hegeldev/hegel'
 import * as gs from '@hegeldev/hegel/generators'
 import { toHaskell, type Case, type Syntax } from './cases.js'
 
+// #######################################
+// EXPRESSION GENERATORS
+// #######################################
+
+// ##############################
+// Shared helpers
+// ##############################
+
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, index) => from + index)
+
+// ##############################
+// Unrestricted expressions
+// ##############################
 
 // Leaves are rarer than operators below the root, so most expressions are not trivial.
 const syntax = (
@@ -27,6 +39,10 @@ const syntax = (
 
 /** Few labels, so vertices repeat and connects often close cycles. */
 const free = syntax(6, gs.sampledFrom(range(-5, 5)))
+
+// ##############################
+// Acyclic expressions
+// ##############################
 
 function relabel(node: Syntax, labels: readonly number[], next = { leaf: 0 }): Syntax {
   switch (node[0]) {
@@ -64,6 +80,10 @@ const acyclic = gs.composite((tc): Syntax => {
     )
 })
 
+// ##############################
+// Whole cases
+// ##############################
+
 function labelsOf(node: Syntax): number[] {
   if (node[0] === 'e') return []
   if (node[0] === 'v') return [node[1]]
@@ -80,6 +100,10 @@ const testCase = gs.composite((tc): Case => {
     table: labels.map((value) => [value, tc.draw(gs.sampledFrom(labels))]),
   }
 })
+
+// #######################################
+// WRITING CASES
+// #######################################
 
 const [outDir, count = '2000', seed = String(Date.now() % 2 ** 31)] = process.argv.slice(2)
 if (outDir === undefined) throw new Error('usage: generate <out-dir> [count] [seed]')

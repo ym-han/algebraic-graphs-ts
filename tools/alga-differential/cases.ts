@@ -1,5 +1,9 @@
 /** Shared case format: one JSON case per line, mirrored line-for-line in Haskell syntax. */
 
+// #######################################
+// CASE FORMAT
+// #######################################
+
 export type Syntax = ['e'] | ['v', number] | ['o', Syntax, Syntax] | ['c', Syntax, Syntax]
 
 export type Case = {
@@ -9,6 +13,10 @@ export type Case = {
   /** The `gmap` function is this lookup table, total over the expression's labels. */
   readonly table: ReadonlyArray<readonly [number, number]>
 }
+
+// #######################################
+// HASKELL RENDERING
+// #######################################
 
 function haskellInt(value: number): string {
   return value < 0 ? `(${value})` : `${value}`

@@ -74,11 +74,14 @@ function smallestTopologicalOrder<A>({
 /** Validate using iterative DFS; failures carry actual cycle edges, not leftover vertices. */
 export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>, CycleDetected<A>> {
   const { vertices, successors } = stateOf(graph)
+
+  // Set up iterative DFS
   // DFS state: white=0, grey=1 (on stack), black=2
   const colors = new Uint8Array(vertices.length)
   const stackIndex = new Int32Array(vertices.length).fill(-1)
   const stack: { vertex: number; next: number }[] = []
 
+  // Search from every unvisited root
   for (let root = 0; root < vertices.length; root++) {
     if (colors[root] !== 0) continue
     colors[root] = 1
@@ -86,6 +89,7 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
     stack.push({ vertex: root, next: 0 })
 
     while (stack.length > 0) {
+      // Finish a vertex once its successors are exhausted
       const frame = stack[stack.length - 1]!
       const neighbors = successors[frame.vertex]!
       if (frame.next === neighbors.length) {
@@ -95,6 +99,7 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
         continue
       }
 
+      // Back edge: report the cycle
       const next = neighbors[frame.next++]!
       if (colors[next] === 1) {
         // The stack from `next` upwards is a path back to it. Positions follow comparator
@@ -113,6 +118,8 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
           Object.freeze({ _tag: 'CycleDetected' as const, cycle: Object.freeze(cycle) }),
         )
       }
+
+      // Tree edge: descend
       if (colors[next] === 0) {
         colors[next] = 1
         stackIndex[next] = stack.length
@@ -121,6 +128,7 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
     }
   }
 
+  // No back edge found
   return Result.succeed(validated(graph))
 }
 
