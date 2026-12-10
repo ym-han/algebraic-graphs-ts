@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, Fiber, Order, Result } from 'effect'
+import { Array as Arr, Deferred, Effect, Exit, Fiber, Order, Result } from 'effect'
 import * as gs from '@hegeldev/hegel/generators'
 import { describe, expect, it } from 'vitest'
 import * as Dag from './dag.js'
@@ -49,13 +49,15 @@ function expectCycle<A>(graph: Graph.DirectedGraph<A>, failure: Dag.CycleDetecte
   expect(failure._tag).toBe('CycleDetected')
   const { cycle } = failure
   const compare = Graph.order(graph)
-  for (const [index, value] of cycle.entries()) {
-    expect(Graph.hasEdge(graph, value, cycle[(index + 1) % cycle.length]!)).toBe(true)
+  // Each vertex's successor on the cycle; the last one wraps to the first
+  const nexts = [...cycle.slice(1), cycle[0]]
+  for (const [index, [value, next]] of Arr.zip(cycle, nexts).entries()) {
+    expect(Graph.hasEdge(graph, value, next)).toBe(true)
     expect(compare(cycle[0], value)).toBeLessThanOrEqual(index === 0 ? 0 : -1)
   }
   const sorted = cycle.toSorted(compare)
-  for (let index = 1; index < sorted.length; index++) {
-    expect(compare(sorted[index - 1]!, sorted[index]!)).toBeLessThan(0)
+  for (const [smaller, larger] of Arr.zip(sorted, sorted.slice(1))) {
+    expect(compare(smaller, larger)).toBeLessThan(0)
   }
 }
 

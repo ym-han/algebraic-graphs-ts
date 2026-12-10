@@ -6,6 +6,7 @@ export function indexOf<A>(vertices: readonly A[], value: A, compare: Order.Orde
   let high = vertices.length - 1
   while (low <= high) {
     const middle = (low + high) >>> 1
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- low <= middle <= high < length
     const ordering = compare(vertices[middle]!, value)
     if (ordering === 0) return middle
     if (ordering < 0) low = middle + 1

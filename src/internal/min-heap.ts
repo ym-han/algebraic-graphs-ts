@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/no-non-null-assertion -- indices stay within the heap by construction */
 /** A binary min-heap of numbers. */
 export class MinHeap {
   readonly #items: number[] = []

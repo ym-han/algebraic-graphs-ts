@@ -1,4 +1,5 @@
 /** Graph representation shared by DirectedGraph and Dag; not part of the public API. */
+/* oxlint-disable typescript/no-non-null-assertion -- vertices are addressed by position, and positions index arrays of the same length by construction */
 import type { Order } from 'effect'
 
 declare const DirectedGraphTypeId: unique symbol

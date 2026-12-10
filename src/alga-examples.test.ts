@@ -32,8 +32,10 @@ const edges = (pairs: readonly (readonly [number, number])[]) => Algebra.edges(a
 const path = (values: readonly number[]) => Algebra.path(algebra, values)
 
 // alga constructors with no counterpart here, defined as alga defines them.
-const circuit = (values: readonly number[]) =>
-  values.length === 0 ? empty : path([...values, values[0]!])
+const circuit = (values: readonly number[]) => {
+  const [first] = values
+  return first === undefined ? empty : path([...values, first])
+}
 const clique = (values: readonly number[]) =>
   values.reduce((graph, value) => graph.connect(vertex(value)), empty)
 const star = (center: number, leaves: readonly number[]) => vertex(center).connect(vertices(leaves))

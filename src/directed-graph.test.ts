@@ -1,4 +1,4 @@
-import { Brand, Order } from 'effect'
+import { Array as Arr, Brand, Order } from 'effect'
 import * as gs from '@hegeldev/hegel/generators'
 import { describe, expect, it } from 'vitest'
 import * as Algebra from './algebra.js'
@@ -17,6 +17,7 @@ import {
   expectFirstSources,
   expectQueries,
   expectRepresentatives,
+  findOrFail,
   fromRelation,
   mappedRelation,
   meaning,
@@ -141,10 +142,7 @@ describe('directed topology', () => {
         (value: { id: number; occurrence: number }) => value.id,
       )
       const graph = Graph.evaluate(Expr.path(values), byId)
-      const expected = relation(
-        ids,
-        ids.slice(1).map((id, index) => [ids[index]!, id]),
-      )
+      const expected = relation(ids, Arr.zip(ids, ids.slice(1)))
       expect(Graph.vertexList(graph).map(({ id }) => id)).toEqual(expected.vertices)
       expect(Graph.edgeList(graph).map(([a, b]) => [a.id, b.id])).toEqual(expected.edges)
       for (const value of Graph.vertexList(graph)) {
@@ -394,8 +392,10 @@ describe('directed topology', () => {
       compare: Order.Order<number>,
     ) => {
       const seen = [...value.vertices, ...value.edges.flat()]
-      const rep = (x: number) => seen.find((other) => built(x, other) === 0)!
-      const key = (x: number) => universe.find((other) => compare(x, other) === 0)!
+      const rep = (x: number) =>
+        findOrFail(seen, (other) => built(x, other) === 0, `no representative of ${x}`)
+      const key = (x: number) =>
+        findOrFail(universe, (other) => compare(x, other) === 0, `${x} not in universe`)
       return relation(
         value.vertices.map((x) => key(rep(x))),
         value.edges.map(([a, b]): [number, number] => [key(rep(a)), key(rep(b))]),
@@ -591,9 +591,7 @@ describe('shared constructors and algebra laws', () => {
       function* once<T>(items: Iterable<T>) {
         yield* items
       }
-      const pairs = values
-        .slice(1)
-        .map((target, index): [number, number] => [values[index]!, target])
+      const pairs = Arr.zip(values, values.slice(1))
       expect(topology(Algebra.vertices(direct, once(values)))).toEqual(relation(values, []))
       expect(topology(evaluate(Expr.vertices(once(values))))).toEqual(relation(values, []))
       expect(topology(Algebra.edges(direct, once(pairs)))).toEqual(relation([], pairs))

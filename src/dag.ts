@@ -1,4 +1,5 @@
 /** Validated acyclic topology. Arbitrary vertex identification must be checked again. */
+/* oxlint-disable typescript/no-non-null-assertion -- vertices are addressed by position, and positions index arrays of the same length by construction */
 import { Effect, Result, type Order } from 'effect'
 import * as Directed from './directed-graph.js'
 import { MinHeap } from './internal/min-heap.js'
@@ -111,13 +112,11 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
         // The stack from `next` upwards is a path back to it. Positions follow comparator
         // order, so rotating to the least position starts the cycle at its smallest vertex.
         const path = stack.slice(stackIndex[next]!).map(({ vertex }) => vertex)
-        const least = path.reduce(
-          (best, position, index) => (position < path[best]! ? index : best),
-          0,
-        )
+        const smallest = path.reduce((left, right) => Math.min(left, right))
+        const least = path.indexOf(smallest)
         const rest = [...path.slice(least + 1), ...path.slice(0, least)]
         const cycle: readonly [A, ...A[]] = [
-          vertices[path[least]!]!,
+          vertices[smallest]!,
           ...rest.map((position) => vertices[position]!),
         ]
         return Result.fail(

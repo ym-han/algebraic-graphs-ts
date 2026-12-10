@@ -5,6 +5,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
+import { Array as Arr } from 'effect'
 import * as hegel from '@hegeldev/hegel'
 import * as gs from '@hegeldev/hegel/generators'
 import { toHaskell, type Case, type Syntax } from './cases.js'
@@ -49,7 +50,7 @@ function relabel(node: Syntax, labels: readonly number[], next = { leaf: 0 }): S
     case 'e':
       return node
     case 'v':
-      return ['v', labels[next.leaf++]!]
+      return ['v', Arr.getUnsafe(labels, next.leaf++)]
     case 'o':
     case 'c':
       return [node[0], relabel(node[1], labels, next), relabel(node[2], labels, next)]
@@ -75,7 +76,11 @@ const acyclic = gs.composite((tc): Syntax => {
     .draw(gs.arrays(gs.tuples(position, position), { maxSize: leaves }))
     .filter(([from, to]) => from < to)
     .reduce<Syntax>(
-      (graph, [from, to]) => ['o', graph, ['c', ['v', labels[from]!], ['v', labels[to]!]]],
+      (graph, [from, to]) => [
+        'o',
+        graph,
+        ['c', ['v', Arr.getUnsafe(labels, from)], ['v', Arr.getUnsafe(labels, to)]],
+      ],
       relabel(shape, labels),
     )
 })

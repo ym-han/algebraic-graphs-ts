@@ -1,6 +1,6 @@
 /** The independent set-based model and the expectations that compare the library against it. */
-import { Order, Result } from 'effect'
-import { expect } from 'vitest'
+import { Array as Arr, Order, Result } from 'effect'
+import { assert, expect } from 'vitest'
 import type * as Algebra from '../algebra.js'
 import * as Dag from '../dag.js'
 import * as Expr from '../expression.js'
@@ -134,15 +134,27 @@ export function representatives<A, K>(values: Iterable<A>, key: (value: A) => K)
 // Acyclicity and topological order
 // ##############################
 
+/** The first item satisfying `predicate`; fails the test, rather than yielding undefined, if none. */
+export function findOrFail<A>(
+  items: readonly A[],
+  predicate: (item: A) => boolean,
+  missing: string,
+): A {
+  const index = items.findIndex(predicate)
+  assert(index >= 0, missing)
+  return Arr.getUnsafe(items, index)
+}
+
 // Reachability closure, independent of the library's DFS and the existing permutation oracle.
 function isAcyclic(graph: Relation): boolean {
   const reach = graph.vertices.map((source) =>
     graph.vertices.map((target) => graph.edges.some(([a, b]) => a === source && b === target)),
   )
-  for (let via = 0; via < reach.length; via++) {
-    for (let source = 0; source < reach.length; source++) {
-      for (let target = 0; target < reach.length; target++) {
-        reach[source]![target] ||= reach[source]![via]! && reach[via]![target]!
+  for (const [via, viaRow] of reach.entries()) {
+    for (const row of reach) {
+      if (!row[via]) continue
+      for (const [target, reachable] of viaRow.entries()) {
+        if (reachable) row[target] = true
       }
     }
   }

@@ -4,7 +4,7 @@
  * Usage: node --expose-gc bench.js [scale]   (scale multiplies every size; default 1)
  */
 import process from 'node:process'
-import { Effect, Order, Result, Tracer } from 'effect'
+import { Array as Arr, Effect, Order, Result, Tracer } from 'effect'
 import { Dag, DirectedGraph, Expr } from '../../src/index.js'
 
 // #######################################
@@ -81,8 +81,9 @@ function sparseEdges(n: number, degree: number): [number, number][] {
 
 /** A balanced tree of `connect`s over `n` vertices: about n²/4 edges in log n levels. */
 function balancedConnect(values: readonly number[]): Expr.Expr<number> {
-  if (values.length === 0) return Expr.empty()
-  if (values.length === 1) return Expr.vertex(values[0]!)
+  const [first, ...rest] = values
+  if (first === undefined) return Expr.empty()
+  if (rest.length === 0) return Expr.vertex(first)
   const middle = values.length >> 1
   return Expr.connect(
     balancedConnect(values.slice(0, middle)),
@@ -165,7 +166,11 @@ await Effect.runPromise(
   ),
 )
 
-const median = (values: number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!
+const median = (values: number[]) =>
+  Arr.getUnsafe(
+    values.toSorted((a, b) => a - b),
+    values.length >> 1,
+  )
 const rows = new Map<string, { durations: number[]; retained: number[] }>()
 for (const span of spans) {
   if (span.status._tag !== 'Ended') continue

@@ -1,4 +1,5 @@
 /** Hegel generators and harness shared by the property tests. */
+import { Array as Arr } from 'effect'
 import * as hegel from '@hegeldev/hegel'
 import * as gs from '@hegeldev/hegel/generators'
 import * as Expr from '../expression.js'
@@ -21,14 +22,15 @@ export function drawFunction<A, B>(
   results: gs.PrintableGenerator<B>,
   name: string,
 ): (value: A) => B {
-  const table = new Map<A, B>()
+  // Boxed, so a memoised `undefined` result still counts as known
+  const table = new Map<A, { result: B }>()
   return (value) => {
-    if (!table.has(value)) {
-      const result = tc.drawSilent(results)
-      tc.note(`${name}(${JSON.stringify(value)}) = ${JSON.stringify(result)}`)
-      table.set(value, result)
-    }
-    return table.get(value)!
+    const known = table.get(value)
+    if (known !== undefined) return known.result
+    const result = tc.drawSilent(results)
+    tc.note(`${name}(${JSON.stringify(value)}) = ${JSON.stringify(result)}`)
+    table.set(value, { result })
+    return result
   }
 }
 
@@ -88,6 +90,9 @@ export const acyclicRelation = gs
         .filter(() => vertices.length > 0)
         .map(([a, b]) => [a % vertices.length, b % vertices.length] as const)
         .filter(([a, b]) => a !== b)
-        .map(([a, b]): [number, number] => [vertices[Math.min(a, b)]!, vertices[Math.max(a, b)]!]),
+        .map(([a, b]): [number, number] => [
+          Arr.getUnsafe(vertices, Math.min(a, b)),
+          Arr.getUnsafe(vertices, Math.max(a, b)),
+        ]),
     ),
   )

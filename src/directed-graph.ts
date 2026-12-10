@@ -1,4 +1,5 @@
 /** Immutable directed topology. Comparator equality is vertex identity. */
+/* oxlint-disable typescript/no-non-null-assertion -- vertices are addressed by position, and positions index arrays of the same length by construction */
 import type { Order } from 'effect'
 import * as Expression from './expression.js'
 import { assertNever } from './internal/assert-never.js'
@@ -143,8 +144,7 @@ function postOrder<A>(expression: Expression.Expr<A>): Expression.Expr<A>[] {
   // Visiting each node before its right then left subtree, and reversing, gives post-order.
   const reversed: Expression.Expr<A>[] = []
   const pending = [expression]
-  while (pending.length > 0) {
-    const node = pending.pop()!
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     reversed.push(node)
     switch (node._tag) {
       case 'Empty':

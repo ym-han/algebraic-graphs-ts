@@ -4,5 +4,8 @@
   "categories": {
     "correctness": "error"
   },
-  "ignorePatterns": ["dist/**"]
+  "ignorePatterns": ["dist/**"],
+  "rules": {
+    "typescript/no-non-null-assertion": "error"
+  }
 }

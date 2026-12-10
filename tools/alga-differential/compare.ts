@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { Order, Result } from 'effect'
+import { Array as Arr, Order, Result } from 'effect'
 import { Dag, DirectedGraph, Expr } from '../../src/index.js'
 import type { Case, Syntax } from './cases.js'
 
@@ -94,8 +94,9 @@ function cycleProblem({ edges }: Topology, cycle: readonly number[]): string | u
   if (cycle.length === 0) return 'empty cycle'
   if (new Set(cycle).size !== cycle.length) return 'repeats a vertex'
   if (cycle[0] !== Math.min(...cycle)) return 'does not start at its smallest vertex'
-  for (const [index, source] of cycle.entries()) {
-    const target = cycle[(index + 1) % cycle.length]!
+  // Each vertex's successor on the cycle; the last one wraps to the first
+  const nexts = [...cycle.slice(1), ...cycle.slice(0, 1)]
+  for (const [source, target] of Arr.zip(cycle, nexts)) {
     if (!edges.some(([a, b]) => a === source && b === target)) return `no edge ${source}->${target}`
   }
   return undefined
@@ -132,8 +133,7 @@ const cycleExamples: string[] = []
 // Per-case comparison
 // ##############################
 
-for (const [index, testCase] of cases.entries()) {
-  const alga = algaResults[index]!
+for (const [index, [testCase, alga]] of Arr.zip(cases, algaResults).entries()) {
   const fail = (check: string, ours: unknown, theirs: unknown) =>
     mismatches.push({
       index,
@@ -144,16 +144,17 @@ for (const [index, testCase] of cases.entries()) {
   // Exact matches against alga
   const graph = DirectedGraph.evaluate(toExpr(testCase.expression), Order.Number)
   const table = new Map(testCase.table)
+  const image = (vertex: number) => {
+    const mapped = table.get(vertex)
+    if (mapped === undefined) throw new Error(`case ${index}: no gmap entry for ${vertex}`)
+    return mapped
+  }
   const kept = new Set(testCase.kept)
   const exact: [string, Topology, Topology][] = [
     ['graph', topology(graph), alga.graph],
     ['transpose', topology(DirectedGraph.reverse(graph)), alga.transpose],
     ['induce', topology(DirectedGraph.induce(graph, (vertex) => kept.has(vertex))), alga.induce],
-    [
-      'gmap',
-      topology(DirectedGraph.mapVertices(graph, (vertex) => table.get(vertex)!, Order.Number)),
-      alga.gmap,
-    ],
+    ['gmap', topology(DirectedGraph.mapVertices(graph, image, Order.Number)), alga.gmap],
   ]
   for (const [check, ours, theirs] of exact) if (!same(ours, theirs)) fail(check, ours, theirs)
   const vertices = DirectedGraph.vertexList(graph)
@@ -162,8 +163,11 @@ for (const [index, testCase] of cases.entries()) {
     ['preSet', (vertex) => DirectedGraph.predecessors(graph, vertex), alga.preSet],
   ]
   for (const [check, query, theirs] of neighbours) {
-    const at = vertices.findIndex((vertex, i) => !same(query(vertex), theirs[i]))
-    if (at !== -1) fail(`${check} of ${vertices[at]}`, query(vertices[at]!), theirs[at])
+    for (const [i, vertex] of vertices.entries()) {
+      if (same(query(vertex), theirs[i])) continue
+      fail(`${check} of ${vertex}`, query(vertex), theirs[i])
+      break
+    }
   }
 
   // Acyclicity, then order or cycle
