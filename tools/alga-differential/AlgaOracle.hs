@@ -28,9 +28,15 @@ topology g =
   "{\"vertices\":" <> ints (vertexList g)
     <> ",\"edges\":[" <> intercalate "," [ints [a, b] | (a, b) <- edgeList g] <> "]}"
 
+-- | One neighbour list per vertex, in 'vertexList' order.
+neighbours :: (Int -> AdjacencyMap Int -> Set.Set Int) -> AdjacencyMap Int -> String
+neighbours f g = "[" <> intercalate "," [ints (Set.toAscList (f v g)) | v <- vertexList g] <> "]"
+
 oracle :: (Expr, [Int], [(Int, Int)]) -> String
 oracle (expr, kept, table) =
   "{\"graph\":" <> topology g
+    <> ",\"postSet\":" <> neighbours postSet g
+    <> ",\"preSet\":" <> neighbours preSet g
     <> ",\"transpose\":" <> topology (transpose g)
     <> ",\"induce\":" <> topology (induce (`Set.member` Set.fromList kept) g)
     <> ",\"gmap\":" <> topology (gmap (Map.fromList table Map.!) g)

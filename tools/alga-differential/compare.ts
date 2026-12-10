@@ -20,6 +20,8 @@ import type { Case, Syntax } from './cases.js'
 type Topology = { vertices: number[]; edges: [number, number][] }
 type AlgaResult = {
   graph: Topology
+  postSet: number[][]
+  preSet: number[][]
   transpose: Topology
   induce: Topology
   gmap: Topology
@@ -154,6 +156,15 @@ for (const [index, testCase] of cases.entries()) {
     ],
   ]
   for (const [check, ours, theirs] of exact) if (!same(ours, theirs)) fail(check, ours, theirs)
+  const vertices = DirectedGraph.vertexList(graph)
+  const neighbours: [string, (value: number) => readonly number[], number[][]][] = [
+    ['postSet', (vertex) => DirectedGraph.successors(graph, vertex), alga.postSet],
+    ['preSet', (vertex) => DirectedGraph.predecessors(graph, vertex), alga.preSet],
+  ]
+  for (const [check, query, theirs] of neighbours) {
+    const at = vertices.findIndex((vertex, i) => !same(query(vertex), theirs[i]))
+    if (at !== -1) fail(`${check} of ${vertices[at]}`, query(vertices[at]!), theirs[at])
+  }
 
   // Acyclicity, then order or cycle
   const made = Dag.make(graph)

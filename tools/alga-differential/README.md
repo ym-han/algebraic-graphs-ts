@@ -37,6 +37,7 @@ Must match exactly (a mismatch is a bug):
 | alga                     | this library                                               |
 | ------------------------ | ---------------------------------------------------------- |
 | `vertexList`, `edgeList` | `evaluate(…, Order.Number)`, then `vertexList`, `edgeList` |
+| `postSet`, `preSet`      | `successors`, `predecessors`, for each vertex              |
 | `transpose`              | `reverse`                                                  |
 | `induce`                 | `induce`                                                   |
 | `gmap`                   | `mapVertices(…, Order.Number)`                             |
