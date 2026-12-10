@@ -6,6 +6,7 @@ import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
 import * as Dag from './dag.js'
 import {
+  type Relation,
   type Tagged,
   byId,
   direct,
@@ -91,6 +92,29 @@ describe('directed topology', () => {
     expect(Graph.successors(graph, 99)).toEqual([])
     expect(Graph.predecessors(graph, 99)).toEqual([])
     expect(Graph.hasEdge(graph, 2, 1)).toBe(false)
+  })
+
+  it('merges interleaved vertex sets, keeping left objects on ties and right ones otherwise', () => {
+    type Item = { id: number; side: string }
+    const left = [2, 4].map((id): Item => ({ id, side: 'L' }))
+    const right = [1, 2, 3].map((id): Item => ({ id, side: 'R' }))
+    const make = (items: Item[]) => Graph.fromVerticesAndEdges<Item>(items, [], byId)
+    for (const combine of [Graph.overlay, Graph.connect]) {
+      const vertices = Graph.vertexList(combine(make(left), make(right)))
+      expect(vertices.map((item) => `${item.side}${item.id}`)).toEqual(['R1', 'L2', 'R3', 'L4'])
+      // Same objects, not equal copies.
+      expect(vertices).toEqual([right[0], left[0], right[2], left[1]])
+      expect(vertices.every((item) => [...left, ...right].includes(item))).toBe(true)
+    }
+  })
+
+  it('terminates when a comparator returns NaN (outside the Order contract), taking the left value', () => {
+    const vertex = Graph.vertex(((a: number, b: number) => a - b) as Order.Order<number>)
+    expect(topology(vertex(NaN).overlay(vertex(1)))).toEqual({ vertices: [NaN, 1], edges: [] })
+    expect(topology(vertex(NaN).connect(vertex(1)))).toEqual({
+      vertices: [NaN, 1],
+      edges: [[NaN, 1]],
+    })
   })
 
   it('uses supplied order for fresh-object identity and keeps the first representative', () => {
@@ -230,6 +254,7 @@ describe('directed topology', () => {
         [3, 2],
       ],
     })
+    expect(Graph.order(Graph.reverse(graph))).toBe(Order.Number)
     const mapped: number[] = []
     expect(
       topology(
@@ -250,6 +275,18 @@ describe('directed topology', () => {
       ],
     })
     expect(mapped).toEqual([1, 2, 3, 4])
+    // An injective map that reverses the vertex order must renumber edges and predecessors.
+    const negated = Graph.mapVertices(graph, (value) => -value, Order.Number)
+    expect(topology(negated)).toEqual({
+      vertices: [-4, -3, -2, -1],
+      edges: [
+        [-2, -3],
+        [-1, -2],
+      ],
+    })
+    expect(Graph.successors(negated, -2)).toEqual([-3])
+    expect(Graph.predecessors(negated, -3)).toEqual([-2])
+    expect(Graph.predecessors(negated, -1)).toEqual([])
     expect(topology(graph)).toEqual({
       vertices: [1, 2, 3, 4],
       edges: [
@@ -284,6 +321,20 @@ describe('directed topology', () => {
       )
       expect(topology(evaluate(Graph.toExpression(graph)))).toEqual(expected)
       expect(topology(graph)).toEqual(expected)
+    })
+  })
+
+  it.each([
+    ['order-preserving injection', (x: number) => x * 10],
+    ['order-reversing injection', (x: number) => 10 - x],
+    ['merging map', (x: number) => Math.trunc(x / 2)],
+    ['constant map', () => 0],
+  ])('mapVertices matches the mapped relation %s', (_name, map) => {
+    property((tc) => {
+      const expected = tc.draw(arbitraryRelation, 'expected')
+      expect(topology(Graph.mapVertices(fromRelation(expected), map, Order.Number))).toEqual(
+        mappedRelation(expected, map),
+      )
     })
   })
 
@@ -327,6 +378,50 @@ describe('directed topology', () => {
           Order.Number,
         ),
       ).toBe(true)
+    })
+  })
+
+  it('compares as the relations read under compare, across comparator objects of both graphs', () => {
+    const equivalent: Order.Order<number> = (a, b) => Order.Number(a, b)
+    const coarse: Order.Order<number> = (a, b) => Order.Number(Math.floor(a / 3), Math.floor(b / 3))
+    const orders = [Order.Number, equivalent, coarse]
+    // Model: a graph built under `built` has merged equivalent values into the first one met,
+    // vertices before edge endpoints (the representative rule); then both are read under `compare`.
+    const read = (
+      value: Relation,
+      built: Order.Order<number>,
+      universe: number[],
+      compare: Order.Order<number>,
+    ) => {
+      const seen = [...value.vertices, ...value.edges.flat()]
+      const rep = (x: number) => seen.find((other) => built(x, other) === 0)!
+      const key = (x: number) => universe.find((other) => compare(x, other) === 0)!
+      return relation(
+        value.vertices.map((x) => key(rep(x))),
+        value.edges.map(([a, b]): [number, number] => [key(rep(a)), key(rep(b))]),
+      )
+    }
+    const build = (value: Relation, order: Order.Order<number>) =>
+      Graph.fromVerticesAndEdges(value.vertices, value.edges, order)
+    property((tc) => {
+      const left = tc.draw(arbitraryRelation, 'left')
+      const right = tc.draw(arbitraryRelation, 'right')
+      const universe = [...left.vertices, ...right.vertices]
+      for (const [leftIndex, leftOrder] of orders.entries()) {
+        for (const [rightIndex, rightOrder] of orders.entries()) {
+          for (const [compareIndex, compare] of orders.entries()) {
+            tc.note(
+              `pairing: left order ${leftIndex}, right order ${rightIndex}, compare ${compareIndex}`,
+            )
+            const expected =
+              JSON.stringify(read(left, leftOrder, universe, compare)) ===
+              JSON.stringify(read(right, rightOrder, universe, compare))
+            expect(Graph.equals(build(left, leftOrder), build(right, rightOrder), compare)).toBe(
+              expected,
+            )
+          }
+        }
+      }
     })
   })
 
@@ -387,6 +482,65 @@ describe('directed topology', () => {
     const reinterpreted = Graph.evaluate(Graph.toExpression(source), byParity)
     expect(topology(reinterpreted)).toEqual({ vertices: [1], edges: [[1, 1]] })
     expect(topology(source)).toEqual({ vertices: [1, 3], edges: [[1, 3]] })
+  })
+})
+
+describe('lazy views and reverse', () => {
+  const snapshot = (graph: Graph.DirectedGraph<number>) =>
+    JSON.stringify({
+      vertices: Graph.vertexList(graph),
+      edges: Graph.edgeList(graph),
+      successors: Graph.vertexList(graph).map((value) => Graph.successors(graph, value)),
+      predecessors: Graph.vertexList(graph).map((value) => Graph.predecessors(graph, value)),
+    })
+  const flip = (value: Relation) =>
+    relation(
+      value.vertices,
+      value.edges.map(([a, b]): [number, number] => [b, a]),
+    )
+
+  it('answers the same whether a graph or its reverse is queried first', () => {
+    property((tc) => {
+      const expected = tc.draw(arbitraryRelation, 'expected')
+      const reversedFirst = tc.draw(gs.booleans(), 'reversedFirst')
+      const graph = fromRelation(expected)
+      const reversed = Graph.reverse(graph)
+      // Snapshots are taken in the order drawn; then put back in (original, flipped) order.
+      const [first, second] = (reversedFirst ? [reversed, graph] : [graph, reversed]).map(snapshot)
+      const [original, flipped] = reversedFirst ? [second, first] : [first, second]
+      expect(original).toBe(snapshot(fromRelation(expected)))
+      expect(flipped).toBe(snapshot(fromRelation(flip(expected))))
+      // Views are memoized: asking again, after both sides materialized, must not change answers.
+      expect(snapshot(graph)).toBe(original)
+      expect(snapshot(reversed)).toBe(flipped)
+    })
+  })
+
+  it('returns frozen views before and after reverse, which shares its rows with the original', () => {
+    property((tc) => {
+      const expected = tc.draw(arbitraryRelation, 'expected')
+      const graph = fromRelation(expected)
+      const early = {
+        edges: Graph.edgeList(graph),
+        successors: Graph.vertexList(graph).map((value) => Graph.successors(graph, value)),
+      }
+      const reversed = Graph.reverse(graph)
+      const late = {
+        edges: Graph.edgeList(reversed),
+        predecessors: Graph.vertexList(graph).map((value) => Graph.predecessors(graph, value)),
+        successors: Graph.vertexList(reversed).map((value) => Graph.successors(reversed, value)),
+      }
+      // Documented contract: returned views are frozen, so sharing rows cannot leak mutation.
+      expect(Object.isFrozen(early.edges)).toBe(true)
+      expect(Object.isFrozen(late.edges)).toBe(true)
+      for (const row of [...early.successors, ...late.predecessors, ...late.successors]) {
+        expect(Object.isFrozen(row)).toBe(true)
+      }
+      for (const edge of [...early.edges, ...late.edges]) expect(Object.isFrozen(edge)).toBe(true)
+      expect(late.successors).toEqual(late.predecessors)
+      expect(JSON.stringify(early.edges)).toBe(JSON.stringify(expected.edges))
+      expect(topology(reversed).edges).toEqual(flip(expected).edges)
+    })
   })
 })
 
