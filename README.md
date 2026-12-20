@@ -5,9 +5,48 @@ Partial TypeScript port of [alga](https://github.com/snowleopard/alga), a librar
 Currently requires Effect 4, though I plan to make it possible to use this without Effect eventually.
 And currently only supports directed graphs.
 
-## Example
+## Motivation
 
-How can we make a graph like this?
+How would you construct this DAG?
+
+```mermaid
+flowchart LR
+    build --> linux[test-linux] & mac[test-mac] & windows[test-windows]
+    linux & mac & windows --> npm[publish-npm] & docs[publish-docs]
+```
+
+Constructing this manually is error-prone; e.g. you might end up with:
+
+- an edge to a vertex that was never added to the vertex list;
+- a vertex removed while its edges stay behind;
+
+By contrast, alga simplifies away a lot of this manual book-keeping and makes it impossible to construct an invalid graph:
+
+```ts
+import { Order } from 'effect'
+import { DirectedGraph } from 'algebraic-graphs-ts'
+
+const vertex = DirectedGraph.vertex(Order.String)
+const group = (...names: string[]) => names.map(vertex).reduce((a, b) => a.overlay(b))
+
+const tests = group('test-linux', 'test-mac', 'test-windows')
+const publish = group('publish-npm', 'publish-docs')
+const pipeline = vertex('build').connect(tests).overlay(tests.connect(publish))
+
+DirectedGraph.predecessors(pipeline, 'publish-npm') // ['test-linux', 'test-mac', 'test-windows']
+```
+
+(`connect` adds an edge from every vertex on the left to every vertex on the right, and `overlay` takes the union; see further explanation below.)
+
+The alga primitives also obey algebraic laws that make it easier to reason about and test your code.
+
+## Worked examples
+
+### Building a graph
+
+alga ([Mokhov, _Algebraic Graphs with Class_](https://github.com/snowleopard/alga-paper/releases/download/final/algebraic-graphs.pdf)) builds every graph from four operations: `empty`, `vertex`, `overlay` and `connect`. Any combination of these is a valid graph: unlike a vertex list plus an edge list, there is no way to make an edge whose endpoint is missing.
+
+For example, to make this graph:
 
 ```mermaid
 flowchart LR
@@ -38,15 +77,15 @@ Think of `overlay` as a `+`, and `connect` as a `*`; `connect` adds an edge
 from every vertex on the left to every vertex on the right,
 so `a.connect(b).connect(c)` includes a direct edge from `a` to `c`.
 
-## Vertex identity
+### Vertex identity
 
-The example creates `vertex('left')` twice, yet the graph has one `left` vertex. That is because `Order.String`, passed to `DirectedGraph.vertex`, decides when two values are the same vertex: they are when it returns zero. See the [vertex identity guide](docs/vertex-identity.md) for composition, branding, and changing the order.
+The code above creates `vertex('left')` twice, yet the graph has one `left` vertex. That is because `Order.String`, passed to `DirectedGraph.vertex`, decides when two values are the same vertex: they are when it returns zero. See the [vertex identity guide](docs/vertex-identity.md) for composition, branding, and changing the order.
 
-## Directed acyclic graphs
+### Directed acyclic graphs
 
 `DirectedAcyclicGraph.make` checks a `DirectedGraph` for cycles. The checked graph has no `overlay` or `connect`, since combining acyclic graphs can create a cycle; `toDirected` gives back the plain graph.
 
-Continuing the example:
+Continuing the graph from [Building a graph](#building-a-graph):
 
 ```ts
 import { Result } from 'effect'
