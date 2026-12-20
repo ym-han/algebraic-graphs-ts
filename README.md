@@ -16,8 +16,8 @@ flowchart LR
 ```
 
 ```ts
-import { Effect, Order } from 'effect'
-import { DirectedAcyclicGraph, DirectedGraph } from 'algebraic-graphs-ts'
+import { Order } from 'effect'
+import { DirectedGraph } from 'algebraic-graphs-ts'
 
 // Choose the comparison rule once by partially applying the vertex constructor.
 const vertex = DirectedGraph.vertex(Order.String)
@@ -30,15 +30,6 @@ const right = vertex('start')
 const graph = left.overlay(right)
 
 DirectedGraph.successors(graph, 'start') // ['left', 'right']
-
-const program = Effect.gen(function* () {
-  const dag = yield* Effect.fromResult(DirectedAcyclicGraph.make(graph))
-  return {
-    sources: DirectedAcyclicGraph.sources(dag),
-    sinks: DirectedAcyclicGraph.sinks(dag),
-    ordered: DirectedAcyclicGraph.topologicalOrder(dag),
-  }
-})
 ```
 
 Think of `overlay` as a `+`, and `connect` as a `*`; `connect` adds an edge
@@ -47,17 +38,30 @@ so `a.connect(b).connect(c)` includes a direct edge from `a` to `c`.
 
 ## Vertex identity
 
-An Effect `Order.Order<A>` determines vertex identity. Two values denote the same vertex when it returns zero. See the [vertex identity guide](docs/vertex-identity.md) for composition, branding, and changing the order.
+The example creates `vertex('left')` twice, yet the graph has one `left` vertex. That is because `Order.String`, passed to `DirectedGraph.vertex`, decides when two values are the same vertex: they are when it returns zero. See the [vertex identity guide](docs/vertex-identity.md) for composition, branding, and changing the order.
 
 ## Directed acyclic graphs
 
-A `DirectedAcyclicGraph` wraps a `DirectedGraph` checked to have no cycles; `toDirected` gives you the graph. It is a separate type because combining two acyclic graphs can create a cycle, so it has no `overlay` or `connect`.
+`DirectedAcyclicGraph.make` checks a `DirectedGraph` for cycles. The checked graph has no `overlay` or `connect`, since combining acyclic graphs can create a cycle; `toDirected` gives back the plain graph.
 
-Compose directed graphs, then call `DirectedAcyclicGraph.make` to validate the result. If validation fails, the error contains one simple cycle, starting at its smallest vertex and closed by the edge from its last vertex back to the first; a self-loop is `[a]`.
+Continuing the example:
 
-`DirectedAcyclicGraph.topologicalOrder` returns the smallest topological order under the graph's comparator, so equal graphs give equal orders. It is computed on first use.
+```ts
+import { Result } from 'effect'
+import { DirectedAcyclicGraph } from 'algebraic-graphs-ts'
 
-To get that order from a graph in one step, without keeping a `DirectedAcyclicGraph`, call `DirectedAcyclicGraph.topologicalSort(graph)`; it returns the order or the cycle.
+const dag = Result.getOrThrow(DirectedAcyclicGraph.make(graph))
+DirectedAcyclicGraph.topologicalOrder(dag) // ['start', 'left', 'right', 'finish']
+
+// Or in one step, without keeping the checked graph
+DirectedAcyclicGraph.topologicalSort(graph) // Success: ['start', 'left', 'right', 'finish']
+
+// A cycle is returned as a value, starting at its smallest vertex
+const cyclic = graph.overlay(vertex('finish').connect(vertex('start')))
+DirectedAcyclicGraph.topologicalSort(cyclic) // Failure: { _tag: 'CycleDetected', cycle: ['finish', 'start', 'left'] }
+```
+
+The order is the smallest one under the graph's `Order`, so equal graphs give equal orders.
 
 ## Performance notes
 
