@@ -1,8 +1,8 @@
 # Differential test against alga
 
-A one-off, locally run check that this library agrees with Haskell
+A check that this library agrees with Haskell
 [alga](https://github.com/snowleopard/alga)'s `Algebra.Graph.AdjacencyMap` on random
-expressions. It is not part of `pnpm check` or CI.
+expressions. Run it locally or through the Nix CI workflow, independently of `pnpm check`.
 
 ## Running
 
@@ -11,13 +11,24 @@ pnpm differential              # 2000 cases, fresh seed
 pnpm differential 20000 42     # count and seed
 ```
 
-`pnpm differential` runs `tools/alga-differential/run.sh`. It needs GHC (from `~/.ghcup/bin` or
-`PATH`) and an alga source checkout, by default the sibling `../alga` (override with
-`ALGA_DIR`). alga is compiled straight from its `src/` with its cabal `default-extensions`; it only
+For a pinned GHC and alga source, use the [Nix development environment](../../docs/development.md).
+
+```sh
+nix develop .#oracle -c pnpm differential 2000 42
+```
+
+`pnpm differential` runs `tools/alga-differential/run.sh`. It needs GHC (from `PATH`,
+with `~/.ghcup/bin` as a fallback) and an alga source checkout, by default the sibling
+`../alga` (override with `ALGA_DIR`). The Nix oracle shell sets `ALGA_DIR` to the
+locked alga source. alga is compiled straight from its `src/` with its cabal `default-extensions`; it only
 needs GHC boot packages, so nothing is downloaded. Build outputs, cases and alga's results go to
-`WORK_DIR` (default `$TMPDIR/alga-differential`). The run exits non-zero on any exact-match
-failure and prints the seed and case index for each; rerun with the same count and seed to
-reproduce, then read the case from `cases.jsonl` in the work directory.
+`WORK_DIR`, which defaults to a fresh temporary directory whose path is printed at the start.
+Automatically created directories are removed after a successful run. Failed runs retain
+their outputs. Set `WORK_DIR` to retain the outputs of a successful run as well.
+
+The run exits non-zero on any exact-match failure and prints the seed and case index for each.
+Read the failing case from `cases.jsonl` in the work directory, or rerun with the same count and
+seed to reproduce it.
 
 ## What runs where
 
