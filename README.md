@@ -61,10 +61,36 @@ To get that order from a graph in one step, without keeping a `DirectedAcyclicGr
 
 ## Performance notes
 
-Each fluent operation builds a new immutable graph. For large constructions, build an `Expr` and call `DirectedGraph.evaluate(expression, order)` to accumulate edges without building intermediate graphs.
-`reverse` and `induce` reuse the existing vertex order rather than re-sorting.
+Every `overlay` or `connect` returns a new immutable graph, so growing a graph one piece at a time copies it on every step, which is quadratic overall:
 
-Evaluation still examines every left-to-right vertex pair at each `connect`. Joining two disjoint sets of `n` vertices adds `n²` edges. For data already in vertex and edge lists, use `DirectedGraph.fromVerticesAndEdges`.
+```ts
+import { Order } from 'effect'
+import { DirectedGraph, Expr } from 'algebraic-graphs-ts'
+
+const vertex = DirectedGraph.vertex(Order.Number)
+const ids = Array.from({ length: 5000 }, (_, i) => i)
+
+// Slow: copies the graph 4,999 times
+let graph = DirectedGraph.empty(Order.Number)
+for (const i of ids.slice(1)) graph = graph.overlay(vertex(i - 1).connect(vertex(i)))
+
+// Fast: builds once from lists
+DirectedGraph.fromVerticesAndEdges(
+  ids,
+  ids.slice(1).map((i) => [i - 1, i] as const),
+  Order.Number,
+)
+
+// Fast: describes the graph as an `Expr`, then builds once
+DirectedGraph.evaluate(Expr.path(ids), Order.Number)
+```
+
+- **Data already in lists:** use `DirectedGraph.fromVerticesAndEdges`.
+- **Graphs assembled from parts:** combine `Expr` values, and call `DirectedGraph.evaluate` once at the end.
+- **`connect` adds an edge for every pair:** connecting two groups of 1,000 vertices adds a million edges, whichever way you build it.
+- **Cheap transformations:** `reverse` and `induce` reuse the existing vertex order instead of re-sorting.
+
+For measured timings, see the [benchmarks](tools/bench/README.md).
 
 ## Scope
 
