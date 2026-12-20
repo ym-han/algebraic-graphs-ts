@@ -241,25 +241,40 @@ export function expectDagResult(
   expected: Relation,
   key = identity,
 ) {
-  expect(Result.isSuccess(result)).toBe(isAcyclic(expected))
+  expectTopologicalSortResult(Result.map(result, Dag.topologicalOrder), expected, key)
   if (Result.isSuccess(result)) {
     expect(topology(Dag.toDirected(result.success), key)).toEqual(expected)
-    expect(Dag.topologicalOrder(result.success).map(key)).toEqual(smallestOrder(expected))
     expect(Dag.sources(result.success).map(key)).toEqual(
       expected.vertices.filter((value) => !expected.edges.some(([, target]) => target === value)),
     )
     expect(Dag.sinks(result.success).map(key)).toEqual(
       expected.vertices.filter((value) => !expected.edges.some(([source]) => source === value)),
     )
-  } else {
-    expect(result.failure._tag).toBe('CycleDetected')
-    // A simple cycle, closed by its last-to-first edge, starting at its smallest vertex
-    const cycle = result.failure.cycle.map(key)
-    expect(new Set(cycle).size).toBe(cycle.length)
-    expect(cycle[0]).toBe(Math.min(...cycle))
-    for (const [index, source] of cycle.entries()) {
-      const target = cycle[(index + 1) % cycle.length]
-      expect(expected.edges.some(([a, b]) => a === source && b === target)).toBe(true)
-    }
   }
+}
+
+/** A simple cycle, closed by its last-to-first edge, starting at its smallest vertex. */
+function expectSimpleCycle(failure: Dag.CycleDetected<number>, expected: Relation, key = identity) {
+  expect(failure._tag).toBe('CycleDetected')
+  const cycle = failure.cycle.map(key)
+  expect(new Set(cycle).size).toBe(cycle.length)
+  expect(cycle[0]).toBe(Math.min(...cycle))
+  for (const [index, source] of cycle.entries()) {
+    const target = cycle[(index + 1) % cycle.length]
+    expect(expected.edges.some(([a, b]) => a === source && b === target)).toBe(true)
+  }
+}
+
+/**
+ * `result` succeeds exactly when `expected` is acyclic, with its smallest topological order;
+ * otherwise it fails with a simple cycle as checked by `expectSimpleCycle`.
+ */
+export function expectTopologicalSortResult(
+  result: Result.Result<ReadonlyArray<number>, Dag.CycleDetected<number>>,
+  expected: Relation,
+  key = identity,
+) {
+  expect(Result.isSuccess(result)).toBe(isAcyclic(expected))
+  if (Result.isSuccess(result)) expect(result.success.map(key)).toEqual(smallestOrder(expected))
+  else expectSimpleCycle(result.failure, expected, key)
 }

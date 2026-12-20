@@ -173,6 +173,13 @@ export function topologicalOrder<A>(dag: Dag<A>): ReadonlyArray<A> {
   return valueOf(dag).getTopologicalOrder()
 }
 
+/** `topologicalOrder` for a graph not yet known to be acyclic; a cycle is reported as by `make`. */
+export function topologicalSort<A>(
+  graph: Directed.DirectedGraph<A>,
+): Result.Result<ReadonlyArray<A>, CycleDetected<A>> {
+  return Result.map(make(graph), topologicalOrder)
+}
+
 export function sources<A>(dag: Dag<A>): ReadonlyArray<A> {
   return Directed.sources(toDirected(dag))
 }

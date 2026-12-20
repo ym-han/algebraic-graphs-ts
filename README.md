@@ -51,6 +51,8 @@ Compose directed graphs, then call `Dag.make` to validate the result. If validat
 
 `Dag.topologicalOrder` returns the smallest topological order under the graph's comparator, so equal graphs give equal orders. It is computed on first use.
 
+To get that order from a graph in one step, without keeping a `Dag`, call `Dag.topologicalSort(graph)`; it returns the order or the cycle.
+
 ## Performance notes
 
 Each fluent operation builds a new immutable graph. For large constructions, build an `Expr` and call `DirectedGraph.evaluate(expression, order)` to accumulate edges without building intermediate graphs.

@@ -11,6 +11,7 @@ import {
   expectDagResult,
   expectFirstSources,
   expectRepresentatives,
+  expectTopologicalSortResult,
   fromRelation,
   mappedRelation,
   relation,
@@ -116,6 +117,13 @@ describe('DAG validation', () => {
     property((tc) => {
       const expected = tc.draw(arbitraryRelation, 'expected')
       expectDagResult(Dag.make(fromRelation(expected)), expected)
+    })
+  })
+
+  it('topologicalSort succeeds exactly on acyclic graphs with the smallest order, else a simple cycle', () => {
+    property((tc) => {
+      const expected = tc.draw(arbitraryRelation, 'expected')
+      expectTopologicalSortResult(Dag.topologicalSort(fromRelation(expected)), expected)
     })
   })
 
