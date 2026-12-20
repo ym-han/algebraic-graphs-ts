@@ -64,16 +64,6 @@ Evaluation still examines every left-to-right vertex pair at each `connect`. Joi
 
 Undirected graphs, path enumeration, serialization and edge labels are later work.
 
-## Development
+## Contributing
 
-See [Architecture](docs/architecture.md) for a map of the modules.
-
-Use the pnpm version recorded in `package.json`, and Effect as a peer dependency.
-
-```sh
-pnpm install
-pnpm check   # typecheck, lint, tests, formatting, unused-dependency check
-pnpm build   # ESM and declarations into dist/
-```
-
-The tests check generated graphs with [Hegel](https://hegel.dev/typescript) against an independent set-based model, under several vertex identities, and adapt the relevant alga laws. A property failure prints its shrunk draws and a `reproduceFailure` blob; Hegel also saves it under `.hegel/` and replays it first on the next local run.
+See [Development](docs/development.md).
