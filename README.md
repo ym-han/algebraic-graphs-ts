@@ -144,3 +144,9 @@ Undirected graphs, path enumeration, serialization and edge labels.
 ## Contributing
 
 See [Development](docs/development.md).
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 [ym-han](https://github.com/ym-han).
+
+This project is inspired by and includes adapted examples and tests from [alga](https://github.com/snowleopard/alga), copyright (c) 2016-2025 Andrey Mokhov, also licensed under MIT. The upstream copyright notice is preserved in `LICENSE`.
