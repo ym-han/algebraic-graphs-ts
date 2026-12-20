@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import * as Algebra from './algebra.js'
 import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
-import * as Dag from './dag.js'
+import * as Dag from './directed-acyclic-graph.js'
 import {
   type Relation,
   type Tagged,

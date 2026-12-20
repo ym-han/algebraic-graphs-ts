@@ -1,19 +1,19 @@
-/** Validated acyclic topology. Arbitrary vertex identification must be checked again. */
+/** Directed acyclic graphs: wrappers around a `DirectedGraph` checked to have no cycles. */
 /* oxlint-disable typescript/no-non-null-assertion -- vertices are addressed by position, and positions index arrays of the same length by construction */
 import { Effect, Result, type Order } from 'effect'
 import * as Directed from './directed-graph.js'
 import { MinHeap } from './internal/min-heap.js'
 import { stateOf, withVertexImages, type State } from './internal/topology.js'
 
-declare const DagTypeId: unique symbol
+declare const DirectedAcyclicGraphTypeId: unique symbol
 
 // #######################################
 // TYPES
 // #######################################
 
 /** An immutable directed graph already checked to be acyclic. */
-export interface Dag<A> {
-  readonly [DagTypeId]: (value: A) => A
+export interface DirectedAcyclicGraph<A> {
+  readonly [DirectedAcyclicGraphTypeId]: (value: A) => A
 }
 
 export interface CycleDetected<A> {
@@ -33,8 +33,8 @@ export interface CycleDetected<A> {
 // Trusted wrapper
 // ##############################
 
-class DagValue<A> implements Dag<A> {
-  declare readonly [DagTypeId]: (value: A) => A
+class DirectedAcyclicGraphValue<A> implements DirectedAcyclicGraph<A> {
+  declare readonly [DirectedAcyclicGraphTypeId]: (value: A) => A
   #topologicalOrder: ReadonlyArray<A> | undefined
 
   /** Trusts that `graph` is acyclic. */
@@ -49,12 +49,12 @@ class DagValue<A> implements Dag<A> {
   }
 }
 
-function validated<A>(graph: Directed.DirectedGraph<A>): Dag<A> {
-  return new DagValue(graph)
+function validated<A>(graph: Directed.DirectedGraph<A>): DirectedAcyclicGraph<A> {
+  return new DirectedAcyclicGraphValue(graph)
 }
 
-function valueOf<A>(dag: Dag<A>): DagValue<A> {
-  return dag as DagValue<A>
+function valueOf<A>(dag: DirectedAcyclicGraph<A>): DirectedAcyclicGraphValue<A> {
+  return dag as DirectedAcyclicGraphValue<A>
 }
 
 /**
@@ -79,7 +79,9 @@ function smallestTopologicalOrder<A>(state: State<A>): readonly A[] {
 // ##############################
 
 /** Validate using iterative DFS; failures carry actual cycle edges, not leftover vertices. */
-export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>, CycleDetected<A>> {
+export function make<A>(
+  graph: Directed.DirectedGraph<A>,
+): Result.Result<DirectedAcyclicGraph<A>, CycleDetected<A>> {
   const { vertices, successors } = stateOf(graph)
 
   // Set up iterative DFS
@@ -137,15 +139,25 @@ export function make<A>(graph: Directed.DirectedGraph<A>): Result.Result<Dag<A>,
   return Result.succeed(validated(graph))
 }
 
+/**
+ * `topologicalOrder` for a graph not yet known to be acyclic, when the checked graph isn't
+ * needed. A cycle is reported as by `make`.
+ */
+export function topologicalSort<A>(
+  graph: Directed.DirectedGraph<A>,
+): Result.Result<ReadonlyArray<A>, CycleDetected<A>> {
+  return Result.map(make(graph), topologicalOrder)
+}
+
 // ##############################
-// Trivial dags
+// Trivial graphs
 // ##############################
 
-export function empty<A>(order: Order.Order<A>): Dag<A> {
+export function empty<A>(order: Order.Order<A>): DirectedAcyclicGraph<A> {
   return validated(Directed.empty(order))
 }
 
-export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
+export function vertex<A>(order: Order.Order<A>): (value: A) => DirectedAcyclicGraph<A> {
   const singleton = Directed.vertex(order)
   return (value) => validated(singleton(value))
 }
@@ -155,36 +167,26 @@ export function vertex<A>(order: Order.Order<A>): (value: A) => Dag<A> {
 // #######################################
 
 /** Share the immutable topology without weakening the original value. */
-export function toDirected<A>(dag: Dag<A>): Directed.DirectedGraph<A> {
+export function toDirected<A>(dag: DirectedAcyclicGraph<A>): Directed.DirectedGraph<A> {
   return valueOf(dag).graph
 }
 
 /**
  * The smallest topological order under the graph's comparator: each vertex is the least
  * one whose predecessors all come before it. Equal graphs therefore give equal orders.
- *
- * Why guarantee it: callers come to depend on whatever order is returned, so it should be a
- * property of the graph rather than of how the Dag was built (e.g. via `induce` or `reverse`).
  */
 // TODO(2026-12-10): Revisit whether to guarantee this order or leave it unspecified. An
 // unspecified order would let induce/reverse reuse the parent's order and avoid the heap, but
 // callers tend to depend on whatever order is returned, and equal graphs could then disagree.
-export function topologicalOrder<A>(dag: Dag<A>): ReadonlyArray<A> {
+export function topologicalOrder<A>(dag: DirectedAcyclicGraph<A>): ReadonlyArray<A> {
   return valueOf(dag).getTopologicalOrder()
 }
 
-/** `topologicalOrder` for a graph not yet known to be acyclic; a cycle is reported as by `make`. */
-export function topologicalSort<A>(
-  graph: Directed.DirectedGraph<A>,
-): Result.Result<ReadonlyArray<A>, CycleDetected<A>> {
-  return Result.map(make(graph), topologicalOrder)
-}
-
-export function sources<A>(dag: Dag<A>): ReadonlyArray<A> {
+export function sources<A>(dag: DirectedAcyclicGraph<A>): ReadonlyArray<A> {
   return Directed.sources(toDirected(dag))
 }
 
-export function sinks<A>(dag: Dag<A>): ReadonlyArray<A> {
+export function sinks<A>(dag: DirectedAcyclicGraph<A>): ReadonlyArray<A> {
   return Directed.sinks(toDirected(dag))
 }
 
@@ -197,11 +199,14 @@ export function sinks<A>(dag: Dag<A>): ReadonlyArray<A> {
 // ##############################
 
 /** Call the predicate once per vertex. Deletion preserves the existing acyclicity proof. */
-export function induce<A>(dag: Dag<A>, predicate: (value: A) => boolean): Dag<A> {
+export function induce<A>(
+  dag: DirectedAcyclicGraph<A>,
+  predicate: (value: A) => boolean,
+): DirectedAcyclicGraph<A> {
   return validated(Directed.induce(toDirected(dag), predicate))
 }
 
-export function reverse<A>(dag: Dag<A>): Dag<A> {
+export function reverse<A>(dag: DirectedAcyclicGraph<A>): DirectedAcyclicGraph<A> {
   return validated(Directed.reverse(toDirected(dag)))
 }
 
@@ -211,10 +216,10 @@ export function reverse<A>(dag: Dag<A>): Dag<A> {
 
 /** Identification can introduce cycles, including cycles longer than a self-loop. */
 export function mapVertices<A, B>(
-  dag: Dag<A>,
+  dag: DirectedAcyclicGraph<A>,
   mapVertex: (value: A) => B,
   targetOrder: Order.Order<B>,
-): Result.Result<Dag<B>, CycleDetected<B>> {
+): Result.Result<DirectedAcyclicGraph<B>, CycleDetected<B>> {
   return make(Directed.mapVertices(toDirected(dag), mapVertex, targetOrder))
 }
 
@@ -223,10 +228,10 @@ export function mapVertices<A, B>(
  * Failure publishes no graph; effects already performed are not rolled back.
  */
 export function mapVerticesEffect<A, B, E, R>(
-  dag: Dag<A>,
+  dag: DirectedAcyclicGraph<A>,
   mapVertex: (value: A) => Effect.Effect<B, E, R>,
   targetOrder: Order.Order<B>,
-): Effect.Effect<Dag<B>, E | CycleDetected<B>, R> {
+): Effect.Effect<DirectedAcyclicGraph<B>, E | CycleDetected<B>, R> {
   const graph = toDirected(dag)
   // Results line up with the vertex list, so no lookup is needed to place them.
   return Effect.flatMap(

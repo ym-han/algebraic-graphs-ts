@@ -1,7 +1,7 @@
 import { Array as Arr, Deferred, Effect, Exit, Fiber, Order, Result } from 'effect'
 import * as gs from '@hegeldev/hegel/generators'
 import { describe, expect, it } from 'vitest'
-import * as Dag from './dag.js'
+import * as Dag from './directed-acyclic-graph.js'
 import * as Expr from './expression.js'
 import * as Graph from './directed-graph.js'
 import {
@@ -27,8 +27,8 @@ import {
   propertyAsync,
 } from './test-support/generators.js'
 
-/** The smallest topological order, found by trying every unplaced vertex in comparator order. */
-function expectTopological<A>(dag: Dag.Dag<A>) {
+/** `topologicalOrder` returns the smallest topological order under the graph's comparator. */
+function expectTopological<A>(dag: Dag.DirectedAcyclicGraph<A>) {
   const graph = Dag.toDirected(dag)
   const compare = Graph.order(graph)
   const placed: A[] = []
@@ -509,14 +509,17 @@ describe('Effect vertex mapping', () => {
   })
 })
 
-// The type checker guards the comparison domain and prevents unvalidated literals.
-function checkOpaqueTypes(narrow: Dag.Dag<'a'>, directed: Graph.DirectedGraph<'a'>) {
+// Never called: only type-checked, so each `@ts-expect-error` line must fail to compile.
+function checkOpaqueTypes(
+  narrow: Dag.DirectedAcyclicGraph<'a'>,
+  directed: Graph.DirectedGraph<'a'>,
+) {
   // @ts-expect-error A DAG cannot widen its captured comparison domain.
-  const widened: Dag.Dag<string> = narrow
+  const widened: Dag.DirectedAcyclicGraph<string> = narrow
   // @ts-expect-error Directed topology cannot widen its captured comparison domain.
   const widenedDirected: Graph.DirectedGraph<string> = directed
   // @ts-expect-error Only checked constructors can establish the DAG invariant.
-  const forged: Dag.Dag<number> = {}
+  const forged: Dag.DirectedAcyclicGraph<number> = {}
   // @ts-expect-error Only constructors can establish directed topology invariants.
   const forgedDirected: Graph.DirectedGraph<number> = {}
   return [widened, widenedDirected, forged, forgedDirected]

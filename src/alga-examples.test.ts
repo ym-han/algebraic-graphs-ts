@@ -8,7 +8,7 @@
 import { Order, Result } from 'effect'
 import { describe, expect, it } from 'vitest'
 import * as Algebra from './algebra.js'
-import * as Dag from './dag.js'
+import * as Dag from './directed-acyclic-graph.js'
 import * as Graph from './directed-graph.js'
 
 type Case = readonly [name: string, actual: unknown, expected: unknown]
@@ -67,7 +67,7 @@ const toAcyclic = (graph: Graph.DirectedGraph<number>) =>
 // acyclic graph, where it is the identity, so validation stands in for it.
 const shrink = (graph: Graph.DirectedGraph<number>) => Result.getOrThrow(Dag.make(graph))
 const emptyDag = Dag.empty(Order.Number)
-const dagTopology = (dag: Dag.Dag<number>) => topology(Dag.toDirected(dag))
+const dagTopology = (dag: Dag.DirectedAcyclicGraph<number>) => topology(Dag.toDirected(dag))
 
 describe('alga Algebra.Graph.AdjacencyMap examples', () => {
   describe('empty', () => {
@@ -381,7 +381,7 @@ describe('alga Algebra.Graph.Acyclic.AdjacencyMap examples', () => {
 
   // alga's removeVertex x is induce (/= x) on acyclic graphs too.
   describe('induce', () => {
-    const removeVertex = (removed: number, dag: Dag.Dag<number>) =>
+    const removeVertex = (removed: number, dag: Dag.DirectedAcyclicGraph<number>) =>
       dagTopology(Dag.induce(dag, (value) => value !== removed))
     examples([
       [

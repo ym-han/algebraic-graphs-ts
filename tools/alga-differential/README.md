@@ -41,15 +41,16 @@ Must match exactly (a mismatch is a bug):
 | `transpose`              | `reverse`                                                  |
 | `induce`                 | `induce`                                                   |
 | `gmap`                   | `mapVertices(…, Order.Number)`                             |
-| `isAcyclic`              | `Dag.make` succeeds                                        |
+| `isAcyclic`              | `DirectedAcyclicGraph.make` succeeds                       |
 
 Intentionally different, so they are checked on their own and only counted against alga:
 
-- **Topological order.** `Dag.topologicalOrder` is the smallest topological order. The comparer
-  checks this independently: each vertex must be the least unplaced one whose predecessors are
-  all placed. alga's `topSort` is a reverse DFS postorder and, despite its documentation, is not
-  always the smallest: for edges 1→3, 4→1, 4→2 it gives `[4,1,3,2]`, while ours is `[4,1,2,3]`.
-- **Cycles.** `Dag.make`'s cycle must be simple, follow real edges (including last to first), and
-  start at its smallest vertex. alga starts its DFS at the largest vertex and reports the cycle
-  in a different rotation, so the two often name different cycles. The summary counts cycles that
-  are rotations of alga's and cycles that are different.
+- **Topological order.** `DirectedAcyclicGraph.topologicalOrder` is the smallest topological
+  order. The comparer checks this independently: each vertex must be the least unplaced one whose
+  predecessors are all placed. alga's `topSort` is a reverse DFS postorder and, despite its
+  documentation, is not always the smallest: for edges 1→3, 4→1, 4→2 it gives `[4,1,3,2]`,
+  while ours is `[4,1,2,3]`.
+- **Cycles.** `DirectedAcyclicGraph.make`'s cycle must be simple, follow real edges (including
+  last to first), and start at its smallest vertex. alga starts its DFS at the largest vertex and
+  reports the cycle in a different rotation, so the two often name different cycles. The summary
+  counts cycles that are rotations of alga's and cycles that are different.

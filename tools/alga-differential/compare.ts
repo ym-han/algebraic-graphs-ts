@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { Array as Arr, Order, Result } from 'effect'
-import { Dag, DirectedGraph, Expr } from '../../src/index.js'
+import { DirectedAcyclicGraph, DirectedGraph, Expr } from '../../src/index.js'
 import type { Case, Syntax } from './cases.js'
 
 // #######################################
@@ -171,7 +171,7 @@ for (const [index, [testCase, alga]] of Arr.zip(cases, algaResults).entries()) {
   }
 
   // Acyclicity, then order or cycle
-  const made = Dag.make(graph)
+  const made = DirectedAcyclicGraph.make(graph)
   if (Result.isSuccess(made) !== alga.acyclic) {
     fail('acyclic', Result.isSuccess(made), alga.acyclic)
     continue
@@ -179,7 +179,7 @@ for (const [index, [testCase, alga]] of Arr.zip(cases, algaResults).entries()) {
   const ours = topology(graph)
   if (Result.isSuccess(made)) {
     tally.acyclic++
-    const order = [...Dag.topologicalOrder(made.success)]
+    const order = [...DirectedAcyclicGraph.topologicalOrder(made.success)]
     const problem = smallestOrderProblem(ours, order)
     if (problem !== undefined)
       fail('smallest topological order', `${order} (${problem})`, alga.topSort)

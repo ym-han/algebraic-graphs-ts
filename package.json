@@ -25,9 +25,9 @@
       "types": "./dist/directed-graph.d.ts",
       "import": "./dist/directed-graph.js"
     },
-    "./dag": {
-      "types": "./dist/dag.d.ts",
-      "import": "./dist/dag.js"
+    "./directed-acyclic-graph": {
+      "types": "./dist/directed-acyclic-graph.d.ts",
+      "import": "./dist/directed-acyclic-graph.js"
     },
     "./package.json": "./package.json"
   },

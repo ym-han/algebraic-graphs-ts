@@ -5,7 +5,7 @@
  */
 import process from 'node:process'
 import { Array as Arr, Effect, Order, Result, Tracer } from 'effect'
-import { Dag, DirectedGraph, Expr } from '../../src/index.js'
+import { DirectedAcyclicGraph, DirectedGraph, Expr } from '../../src/index.js'
 
 // #######################################
 // INSTRUMENTATION
@@ -115,9 +115,13 @@ const suite = (workload: string, n: number, build: () => DirectedGraph.DirectedG
     yield* measure('equals (self)', workload, n, () =>
       DirectedGraph.equals(graph, graph, Order.Number),
     )
-    const made = yield* measure('Dag.make', workload, n, () => Dag.make(graph))
+    const made = yield* measure('DirectedAcyclicGraph.make', workload, n, () =>
+      DirectedAcyclicGraph.make(graph),
+    )
     if (Result.isSuccess(made)) {
-      yield* measure('Dag.topologicalOrder', workload, n, () => Dag.topologicalOrder(made.success))
+      yield* measure('DirectedAcyclicGraph.topologicalOrder', workload, n, () =>
+        DirectedAcyclicGraph.topologicalOrder(made.success),
+      )
     }
   })
 

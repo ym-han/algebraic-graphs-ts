@@ -17,7 +17,7 @@ flowchart LR
 
 ```ts
 import { Effect, Order } from 'effect'
-import { Dag, DirectedGraph } from 'algebraic-graphs-ts'
+import { DirectedAcyclicGraph, DirectedGraph } from 'algebraic-graphs-ts'
 
 // Choose the comparison rule once by partially applying the vertex constructor.
 const vertex = DirectedGraph.vertex(Order.String)
@@ -32,8 +32,12 @@ const graph = left.overlay(right)
 DirectedGraph.successors(graph, 'start') // ['left', 'right']
 
 const program = Effect.gen(function* () {
-  const dag = yield* Effect.fromResult(Dag.make(graph))
-  return { sources: Dag.sources(dag), sinks: Dag.sinks(dag), ordered: Dag.topologicalOrder(dag) }
+  const dag = yield* Effect.fromResult(DirectedAcyclicGraph.make(graph))
+  return {
+    sources: DirectedAcyclicGraph.sources(dag),
+    sinks: DirectedAcyclicGraph.sinks(dag),
+    ordered: DirectedAcyclicGraph.topologicalOrder(dag),
+  }
 })
 ```
 
@@ -45,13 +49,15 @@ so `a.connect(b).connect(c)` includes a direct edge from `a` to `c`.
 
 An Effect `Order.Order<A>` determines vertex identity. Two values denote the same vertex when it returns zero. See the [vertex identity guide](docs/vertex-identity.md) for composition, branding, and changing the order.
 
-## DAGs
+## Directed acyclic graphs
 
-Compose directed graphs, then call `Dag.make` to validate the result. If validation fails, the error contains one simple cycle, starting at its smallest vertex and closed by the edge from its last vertex back to the first; a self-loop is `[a]`.
+A `DirectedAcyclicGraph` wraps a `DirectedGraph` checked to have no cycles; `toDirected` gives you the graph. It is a separate type because combining two acyclic graphs can create a cycle, so it has no `overlay` or `connect`.
 
-`Dag.topologicalOrder` returns the smallest topological order under the graph's comparator, so equal graphs give equal orders. It is computed on first use.
+Compose directed graphs, then call `DirectedAcyclicGraph.make` to validate the result. If validation fails, the error contains one simple cycle, starting at its smallest vertex and closed by the edge from its last vertex back to the first; a self-loop is `[a]`.
 
-To get that order from a graph in one step, without keeping a `Dag`, call `Dag.topologicalSort(graph)`; it returns the order or the cycle.
+`DirectedAcyclicGraph.topologicalOrder` returns the smallest topological order under the graph's comparator, so equal graphs give equal orders. It is computed on first use.
+
+To get that order from a graph in one step, without keeping a `DirectedAcyclicGraph`, call `DirectedAcyclicGraph.topologicalSort(graph)`; it returns the order or the cycle.
 
 ## Performance notes
 

@@ -2,7 +2,7 @@
 import { Array as Arr, Order, Result } from 'effect'
 import { assert, expect } from 'vitest'
 import type * as Algebra from '../algebra.js'
-import * as Dag from '../dag.js'
+import * as Dag from '../directed-acyclic-graph.js'
 import * as Expr from '../expression.js'
 import * as Graph from '../directed-graph.js'
 
@@ -237,7 +237,7 @@ export function expectQueries(graph: Graph.DirectedGraph<number>, expected: Rela
 
 const identity = (value: number) => value
 export function expectDagResult(
-  result: Result.Result<Dag.Dag<number>, Dag.CycleDetected<number>>,
+  result: Result.Result<Dag.DirectedAcyclicGraph<number>, Dag.CycleDetected<number>>,
   expected: Relation,
   key = identity,
 ) {

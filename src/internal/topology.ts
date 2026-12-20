@@ -1,4 +1,7 @@
-/** Graph representation shared by DirectedGraph and Dag; not part of the public API. */
+/**
+ * Graph representation shared by DirectedGraph and DirectedAcyclicGraph. Internal, except that
+ * `directed-graph.ts` re-exports the `DirectedGraph` interface publicly.
+ */
 /* oxlint-disable typescript/no-non-null-assertion -- vertices are addressed by position, and positions index arrays of the same length by construction */
 import type { Order } from 'effect'
 
