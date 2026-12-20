@@ -92,9 +92,9 @@ DirectedGraph.evaluate(Expr.path(ids), Order.Number)
 
 For measured timings, see the [benchmarks](tools/bench/README.md).
 
-## Scope
+## Future work
 
-Undirected graphs, path enumeration, serialization and edge labels are later work.
+Undirected graphs, path enumeration, serialization and edge labels.
 
 ## Contributing
 
