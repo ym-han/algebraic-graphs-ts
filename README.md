@@ -1,7 +1,9 @@
 # algebraic-graphs-ts
 
 Partial TypeScript port of [alga](https://github.com/snowleopard/alga), a library (really, a formalism) for constructing and manipulating graphs in a way that's type-safe and 'correct by construction'.
+
 Currently requires Effect 4, though I plan to make it possible to use this without Effect eventually.
+And currently only supports directed graphs.
 
 ## Example
 
