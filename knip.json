@@ -1,4 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["tools/alga-differential/{generate,compare}.ts", "tools/bench/bench.ts"]
+  "entry": ["tools/alga-differential/{generate,compare}.ts", "tools/bench/bench.ts"],
+  "ignore": ["tools/package-check/consumer.ts"],
+  "ignoreDependencies": ["@arethetypeswrong/cli", "publint"]
 }
