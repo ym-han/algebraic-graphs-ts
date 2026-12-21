@@ -5,6 +5,20 @@ Partial TypeScript port of [alga](https://github.com/snowleopard/alga), a librar
 Currently requires Effect 4, though I plan to make it possible to use this without Effect eventually.
 And currently only supports directed graphs.
 
+## Installation
+
+Once the first npm release is available:
+
+```sh
+npm install algebraic-graphs-ts effect@^4
+```
+
+The library uses ESM and requires Node.js 22.19 or later. For TypeScript projects,
+use TypeScript 5.9 or later with `strict: true` and `module: "NodeNext"`
+(or `module: "ESNext"` and `moduleResolution: "Bundler"` with a bundler). The initial `0.x` releases may change the API.
+
+See the [API reference](docs/api.md) for the documented public modules.
+
 ## Motivation
 
 How would you construct this DAG?
@@ -143,7 +157,7 @@ Undirected graphs, path enumeration, serialization and edge labels.
 
 ## Contributing
 
-See [Development](docs/development.md).
+See [Contributing](CONTRIBUTING.md) and [Development](docs/development.md).
 
 ## License
 

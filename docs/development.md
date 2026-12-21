@@ -1,54 +1,48 @@
 # Development
 
-See [Architecture](architecture.md) for a map of the modules.
-
-Use Node.js 24 and the pnpm version recorded in `package.json`.
+Use Node.js 24 and the pnpm version in `package.json`. With Nix flakes enabled,
+`nix develop` provides both from the pinned toolchain.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check          # typecheck, lint, tests, formatting, unused-dependency check
-pnpm build          # ESM and declarations into dist/
-pnpm differential   # compare against Haskell alga (requires GHC and alga source)
+pnpm check          # typecheck, lint, tests, formatting, Knip
+pnpm build          # clean build into dist/
+pnpm check:package  # test an installed tarball
 pnpm bench          # time and retained heap per operation
 ```
 
-## Nix development environment
+See [Architecture](architecture.md) for the module layout and
+[Benchmarks](../tools/bench/README.md) for performance testing.
 
-If you have Nix with flakes enabled, the development shell provides Node.js 24 and
-pnpm from the Nixpkgs revision in `flake.lock`. The shell checks that pnpm matches
-the `packageManager` version in `package.json`, so CI and contributors use the
-same version.
+## Tests
 
-```sh
-nix develop
-pnpm install --frozen-lockfile
-pnpm check
-pnpm build
-```
+[Hegel](https://hegel.dev/typescript) checks generated graphs against an independent
+set-based model and the alga laws. Property failures print shrunk draws and a
+`reproduceFailure` blob, saved under `.hegel/` for replay on the next local run.
 
-The separate `oracle` shell also provides GHC 9.8 and the locked alga source.
-After installing the JavaScript dependencies, run the differential test in that shell.
+The [differential test](../tools/alga-differential/README.md) compares against
+Haskell alga. After installing the JavaScript dependencies, run it in the pinned
+oracle shell (GHC 9.8 and alga source):
 
 ```sh
 nix develop .#oracle -c pnpm differential 2000 42
 ```
 
-The shells are defined for x86-64 Linux, ARM64 Linux and ARM64 macOS. JavaScript
-dependencies are installed from `pnpm-lock.yaml` as usual. Initial setup requires
-network access to download uncached tools and packages.
+## Package checks
 
-Use `nix fmt` to format Nix files and `nix flake check --all-systems --no-build`
-to check the flake definitions. The Nix CI workflow checks formatting, installs
-dependencies, builds and tests the library, and runs the differential test. It
-runs on toolchain, dependency and differential-test changes, weekly, and on demand.
+`pnpm check:package` builds and packs the library, runs publint and Are the Types
+Wrong?, then checks imports, strict TypeScript declarations, runtime behavior
+and source maps in a temporary consumer. Failed workspaces are kept for debugging.
 
-To update the toolchain, run `nix flake update nixpkgs`. If the packaged pnpm
-version changed, update `packageManager` and regenerate its lockfile entries with
-`pnpm install --lockfile-only` inside the shell. Review the lockfile changes, then
-rerun the checks with a frozen install.
+CI tests the minimum supported versions and a recent combination. To select
+consumer versions locally, use `pnpm check:package 4.2.1 7.0.2` (Effect and TypeScript).
 
-## Tests
+## Updating Nix
 
-The tests check generated graphs with [Hegel](https://hegel.dev/typescript) against an independent set-based model, under several vertex identities, and adapt the relevant alga laws. A property failure prints its shrunk draws and a `reproduceFailure` blob; Hegel also saves it under `.hegel/` and replays it first on the next local run.
+The shells support x86-64 Linux, ARM64 Linux and ARM64 macOS. To update Nixpkgs,
+run `nix flake update nixpkgs`. If pnpm changes, update `packageManager` and run
+`pnpm install --lockfile-only` inside the shell. Review the lockfile and rerun checks
+with a frozen install.
 
-The [differential test](../tools/alga-differential/README.md) and the [benchmarks](../tools/bench/README.md) have their own notes.
+Use `nix fmt` and `nix flake check --all-systems --no-build` to check the flake.
+Nix CI runs on toolchain, dependency and oracle changes, weekly, and on demand.

@@ -51,6 +51,7 @@ export function overlay<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): Dir
 
 /**
  * Union both graphs and add every edge from a left vertex to a right vertex.
+ * Retains left representatives when identities overlap.
  * Throws TypeError if the operands carry different comparator function objects.
  */
 export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): DirectedGraph<A> {
@@ -61,7 +62,10 @@ export function connect<A>(left: DirectedGraph<A>, right: DirectedGraph<A>): Dir
 // From vertex and edge lists
 // ##############################
 
-/** Includes every edge endpoint. Explicit vertices precede endpoints for representative selection. */
+/**
+ * Includes every edge endpoint. Retains the first representative of each identity,
+ * considering explicit vertices before edge endpoints.
+ */
 export function fromVerticesAndEdges<A>(
   vertices: Iterable<A>,
   edges: Iterable<readonly [A, A]>,
@@ -90,6 +94,7 @@ export function fromVerticesAndEdges<A>(
 
 /**
  * Evaluates finite syntax without recursive calls or intermediate adjacency graphs.
+ * Retains the leftmost vertex occurrence of each identity.
  * Vertex sets are merged by size; edges are accumulated once in a shared builder.
  */
 export function evaluate<A>(
@@ -201,26 +206,28 @@ export function hasEdge<A>(graph: DirectedGraph<A>, source: A, target: A): boole
 
 const noNeighbors: readonly never[] = Object.freeze([])
 
-/** Missing vertices have no neighbors. */
+/** Successors in comparator order. Missing vertices have no neighbors. */
 export function successors<A>(graph: DirectedGraph<A>, value: A): readonly A[] {
   const state = stateOf(graph)
   const index = indexOf(state.vertices, value, state.order)
   return index < 0 ? noNeighbors : state.getSuccessorValues()[index]!
 }
 
-/** Missing vertices have no neighbors. */
+/** Predecessors in comparator order. Missing vertices have no neighbors. */
 export function predecessors<A>(graph: DirectedGraph<A>, value: A): readonly A[] {
   const state = stateOf(graph)
   const index = indexOf(state.vertices, value, state.order)
   return index < 0 ? noNeighbors : state.getPredecessorValues()[index]!
 }
 
+/** Vertices with no incoming edges, in comparator order. */
 export function sources<A>(graph: DirectedGraph<A>): readonly A[] {
   const state = stateOf(graph)
   const predecessors = state.getPredecessors()
   return Object.freeze(state.vertices.filter((_, index) => predecessors[index]!.length === 0))
 }
 
+/** Vertices with no outgoing edges, in comparator order. */
 export function sinks<A>(graph: DirectedGraph<A>): readonly A[] {
   const state = stateOf(graph)
   return Object.freeze(state.vertices.filter((_, index) => state.successors[index]!.length === 0))

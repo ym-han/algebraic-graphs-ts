@@ -11,7 +11,11 @@ declare const DirectedGraphTypeId: unique symbol
 // TYPES
 // #######################################
 
-/** Payloads and their comparison behavior must remain stable for this value's lifetime. */
+/**
+ * Immutable directed topology with unique edges; self-loops and cycles are permitted.
+ * Vertex payloads remain caller-owned and their comparison behavior must remain stable
+ * for the graph's lifetime.
+ */
 export interface DirectedGraph<A> {
   readonly [DirectedGraphTypeId]: (value: A) => A
   /** Union topology. Both graphs must carry the same comparator function. */
