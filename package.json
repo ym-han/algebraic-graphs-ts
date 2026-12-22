@@ -2,7 +2,7 @@
   "name": "algebraic-graphs-ts",
   "version": "0.0.0",
   "private": true,
-  "description": "Algebraic graph construction and validated DAGs for TypeScript, built with Effect.",
+  "description": "(Partial) TypeScript port of Andrey Mokhov's algebraic graphs library.",
   "keywords": [
     "algebraic-graphs",
     "dag",
