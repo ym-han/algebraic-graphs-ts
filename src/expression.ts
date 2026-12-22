@@ -1,4 +1,3 @@
-import { match } from 'ts-pattern'
 import * as Algebra from './algebra.js'
 import { assertNever } from './internal/assert-never.js'
 
@@ -113,16 +112,28 @@ export function fold<A, G>(expression: Expr<A>, interpreter: Algebra.Algebra<A, 
       switch (frame._tag) {
         case 'Left':
           stack.push({ _tag: 'Right', node: frame.node, left: value })
-          current = match(frame.node)
-            .with({ _tag: 'Overlay' }, (node) => node.right)
-            .with({ _tag: 'Connect' }, (node) => node.to)
-            .exhaustive()
+          switch (frame.node._tag) {
+            case 'Overlay':
+              current = frame.node.right
+              break
+            case 'Connect':
+              current = frame.node.to
+              break
+            default:
+              return assertNever(frame.node)
+          }
           continue outer
         case 'Right':
-          value = match(frame.node)
-            .with({ _tag: 'Overlay' }, () => interpreter.overlay(frame.left, value))
-            .with({ _tag: 'Connect' }, () => interpreter.connect(frame.left, value))
-            .exhaustive()
+          switch (frame.node._tag) {
+            case 'Overlay':
+              value = interpreter.overlay(frame.left, value)
+              break
+            case 'Connect':
+              value = interpreter.connect(frame.left, value)
+              break
+            default:
+              return assertNever(frame.node)
+          }
           continue
         default:
           return assertNever(frame)
