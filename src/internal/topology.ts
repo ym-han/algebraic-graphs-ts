@@ -302,27 +302,25 @@ export function withVertexImages<A, B>(
 /** Calls `keep` once per vertex, in comparator order. */
 export function induced<A>(graph: DirectedGraph<A>, keep: (value: A) => boolean): DirectedGraph<A> {
   const state = stateOf(graph)
-  const kept = state.vertices.map((value) => keep(value))
-  // Kept vertices stay sorted and distinct; renumber positions over them.
-  const positions: number[] = []
-  const renumbered: number[] = []
-
-  for (const [position, keepIt] of kept.entries()) {
-    if (keepIt) {
-      renumbered[position] = positions.length
-      positions.push(position)
-    }
-  }
-
-  return fromPositions<A>(
-    state.order,
-    positions.map((position) => state.vertices[position]!),
-    positions.map((position) =>
-      state.successors[position]!.filter((target) => kept[target]).map(
-        (target) => renumbered[target]!,
-      ),
-    ),
+  const vertices: A[] = []
+  // Kept vertices stay sorted and distinct. A dropped vertex has no new position.
+  const renumbered = state.vertices.map((value) =>
+    keep(value) ? vertices.push(value) - 1 : undefined,
   )
+
+  const successors: number[][] = []
+  state.successors.forEach((targets, source) => {
+    if (renumbered[source] === undefined) return
+    const row: number[] = []
+    for (const target of targets) {
+      const position = renumbered[target]
+      if (position !== undefined) row.push(position)
+    }
+    // Trim spare capacity before retaining the row in the graph.
+    successors.push(row.slice())
+  })
+
+  return fromPositions(state.order, vertices.slice(), successors)
 }
 
 // ##############################
