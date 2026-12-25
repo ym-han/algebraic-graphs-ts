@@ -306,12 +306,14 @@ export function induced<A>(graph: DirectedGraph<A>, keep: (value: A) => boolean)
   // Kept vertices stay sorted and distinct; renumber positions over them.
   const positions: number[] = []
   const renumbered: number[] = []
+
   for (const [position, keepIt] of kept.entries()) {
     if (keepIt) {
       renumbered[position] = positions.length
       positions.push(position)
     }
   }
+
   return fromPositions<A>(
     state.order,
     positions.map((position) => state.vertices[position]!),
@@ -374,36 +376,65 @@ export function combine<A>(
   builder.addRenumbered(leftState.successors, leftPositions)
   builder.addRenumbered(rightState.successors, rightPositions)
   connections(builder, leftPositions, rightPositions)
+
   return builder.toGraph()
 }
 
 /**
- * Both lists must be sorted and distinct under `compare`; on ties `left`'s value is kept.
- * Both are already sorted, so a linear merge avoids an O(n log n) re-sort.
- * `leftPositions[i]` is the merged position of `left[i]`, and likewise for `right`.
+ * Returns the sorted union of two vertex lists and their new vertex positions.
+ *
+ * **Precondition**
+ * Both lists are sorted and duplicate-free under `compare`.
+ *
+ * **Postcondition**
+ * The returned object has three fields.
+ *
+ * - `vertices` holds the sorted, duplicate-free union under `compare`.
+ * - `leftPositions[i]` gives the index in `vertices` for `left[i]`.
+ * - `rightPositions[j]` gives the index in `vertices` for `right[j]`.
+ *
+ * If `left[i]` and `right[j]` compare equal, both position arrays give the same
+ * index, and `vertices` holds `left[i]` at that index.
+ * Callers can use the position arrays to translate edge endpoints into the merged list.
  */
 function mergeVertices<A>(left: readonly A[], right: readonly A[], compare: Order.Order<A>) {
   const vertices: A[] = []
   const leftPositions: number[] = []
   const rightPositions: number[] = []
-  let leftIndex = 0
-  let rightIndex = 0
-  while (leftIndex < left.length || rightIndex < right.length) {
-    // An exhausted list orders after everything.
-    const ordering =
-      leftIndex === left.length
-        ? 1
-        : rightIndex === right.length
-          ? -1
-          : compare(left[leftIndex]!, right[rightIndex]!)
-    // Only 0 is a tie, as in `normalize`. Any other non-positive result, including NaN from an
-    // unlawful comparator, takes left, so the merge always advances.
-    const takeLeft = !(ordering > 0)
-    const takeRight = ordering >= 0
-    const position = vertices.push(takeLeft ? left[leftIndex]! : right[rightIndex]!) - 1
-    if (takeLeft) leftPositions[leftIndex++] = position
-    if (takeRight) rightPositions[rightIndex++] = position
+  const leftValues = left.values()
+  const rightValues = right.values()
+  let leftHead = leftValues.next()
+  let rightHead = rightValues.next()
+
+  while (!leftHead.done && !rightHead.done) {
+    const ordering = compare(leftHead.value, rightHead.value)
+    const position = vertices.length
+    if (ordering > 0) {
+      vertices.push(rightHead.value)
+      rightPositions.push(position)
+      rightHead = rightValues.next()
+      continue
+    }
+    // As in `normalize`, only 0 is a tie. NaN from an invalid comparator still advances left.
+    vertices.push(leftHead.value)
+    leftPositions.push(position)
+    leftHead = leftValues.next()
+    if (ordering === 0) {
+      rightPositions.push(position)
+      rightHead = rightValues.next()
+    }
   }
+
+  // Once either list is exhausted, the remaining vertices are already in order.
+  while (!leftHead.done) {
+    leftPositions.push(vertices.push(leftHead.value) - 1)
+    leftHead = leftValues.next()
+  }
+  while (!rightHead.done) {
+    rightPositions.push(vertices.push(rightHead.value) - 1)
+    rightHead = rightValues.next()
+  }
+
   return { vertices, leftPositions, rightPositions }
 }
 
