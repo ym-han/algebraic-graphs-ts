@@ -7,17 +7,11 @@ And currently only supports directed graphs.
 
 ## Installation
 
-Once the first npm release is available:
-
 ```sh
-npm install algebraic-graphs-ts effect@^4
+npm install algebraic-graphs-ts
 ```
 
-The library uses ESM and requires Node.js 22.19 or later. For TypeScript projects,
-use TypeScript 5.9 or later with `strict: true` and `module: "NodeNext"`
-(or `module: "ESNext"` and `moduleResolution: "Bundler"` with a bundler). The initial `0.x` releases may change the API.
-
-See the [API reference](docs/api.md) for the documented public modules.
+Requires Node.js 22.19+ (ESM).
 
 ## Motivation
 
@@ -117,6 +111,8 @@ DirectedAcyclicGraph.topologicalSort(cyclic) // Failure: { _tag: 'CycleDetected'
 ```
 
 The order is the smallest one under the graph's `Order`, so equal graphs give equal orders.
+
+See the [API reference](docs/api.md) for the public modules.
 
 ## Performance notes
 
