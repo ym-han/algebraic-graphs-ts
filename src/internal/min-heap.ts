@@ -1,4 +1,3 @@
-/* oxlint-disable typescript/no-non-null-assertion -- indices stay within the heap by construction */
 /**
  * A binary min-heap of numbers.
  *
@@ -18,8 +17,9 @@ export class MinHeap {
     // - the hole's parent and item are both <= the hole's children
     while (index > 0) {
       const parent = (index - 1) >> 1
-      if (items[parent]! <= item) break
-      items[index] = items[parent]!
+      const parentItem = items[parent]
+      if (parentItem === undefined || parentItem <= item) break
+      items[index] = parentItem
       index = parent
     }
     items[index] = item
