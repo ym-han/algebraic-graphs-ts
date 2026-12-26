@@ -1,7 +1,6 @@
 {
   "name": "algebraic-graphs-ts",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "(Partial) TypeScript port of Andrey Mokhov's algebraic graphs library.",
   "keywords": [
     "algebraic-graphs",
