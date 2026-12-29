@@ -130,6 +130,8 @@ Graph.dijkstra(converted.graph, {
 }) // Some: path [3, 2, 0] (start, right, finish), distance 2
 ```
 
+`Graph.toMermaid` labels each edge with its endpoints (`left,finish`); pass `edgeLabel: () => ''` to omit them.
+
 See the [API reference](docs/api.md) for the public modules.
 
 ## Performance notes
