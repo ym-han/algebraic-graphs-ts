@@ -112,6 +112,24 @@ DirectedAcyclicGraph.topologicalSort(cyclic) // Failure: { _tag: 'CycleDetected'
 
 The order is the smallest one under the graph's `Order`, so equal graphs give equal orders.
 
+### Effect's `Graph`
+
+The `algebraic-graphs-ts/effect-graph` entry point converts a graph to Effect's index-based [`Graph`](https://effect.website), to use its algorithms (shortest paths, strongly connected components, flows) and diagram export. Each edge's data is its pair of endpoints, and `nodeIndex` gives a vertex's node index:
+
+```ts
+import { Graph, Option } from 'effect'
+import { fromDirectedGraph } from 'algebraic-graphs-ts/effect-graph'
+
+const converted = fromDirectedGraph(graph)
+const node = (name: string) => Option.getOrThrow(converted.nodeIndex(name))
+
+Graph.dijkstra(converted.graph, {
+  source: node('start'),
+  target: node('finish'),
+  cost: ([source, target]) => (source === 'start' && target === 'left' ? 5 : 1),
+}) // Some: path [3, 2, 0] (start, right, finish), distance 2
+```
+
 See the [API reference](docs/api.md) for the public modules.
 
 ## Performance notes
