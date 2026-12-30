@@ -13,7 +13,7 @@ npm install algebraic-graphs-ts
 
 Requires Node.js 22.19+ (ESM).
 
-## Motivation
+## Why algebraic graphs?
 
 How would you construct this DAG?
 
